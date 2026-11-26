@@ -203,7 +203,85 @@ var stats70LabelsModifier = {
 
     cfg.metric.signature = ids[1];
     return cfg;
+  },
+  "cbas": (cfg) => {
+    //the item is an Analytics collection, encoded by encodeCbasCollectionItem;
+    //no item means "All collections", which the stat's aggregation covers
+    let item = cfg.metric["cbas"];
+    delete cfg.metric["cbas"];
+    let labels = decodeCbasCollectionItem(item);
+    if (labels) {
+      Object.assign(cfg.metric, labels);
+    }
+    return cfg;
   }
+}
+
+//Analytics collection names may contain "/" and ".", so the item is the JSON
+//of the three label values rather than a delimited string
+function encodeCbasCollectionItem(database, scope, collection) {
+  return JSON.stringify([database, scope, collection]);
+}
+
+function decodeCbasCollectionItem(item) {
+  if (!item) {
+    return undefined;
+  }
+  let ids;
+  try {
+    ids = JSON.parse(item);
+  } catch (e) {
+    return undefined;
+  }
+  if (!Array.isArray(ids) || ids.length !== 3 ||
+      !ids.every(id => typeof id === "string" && id)) {
+    return undefined;
+  }
+  return {database: ids[0], scope: ids[1], collection: ids[2]};
+}
+
+function cbasCollectionLabel(database, scope, collection) {
+  return (database === "Default" ? "" : database + ".") + scope + "." + collection;
+}
+
+//Builds the collection picker's options from a stats/range answer to
+//mnStatisticsNewService.getCbasCollectionItems: [0] is the per-collection
+//series, [1] the count of collections the limit leaves out. Only collections
+//that report per-collection metrics have series, so these are exactly the
+//collections a chart can show.
+function cbasCollectionItems(results) {
+  let series = (results && results[0] && results[0].data) || [];
+  let seen = {};
+  let items = [];
+  series.forEach(one => {
+    let m = one.metric || {};
+    if (!m.database || !m.scope || !m.collection) {
+      return;
+    }
+    let value = encodeCbasCollectionItem(m.database, m.scope, m.collection);
+    if (seen[value]) {
+      return;
+    }
+    seen[value] = true;
+    items.push({value: value, label: cbasCollectionLabel(m.database, m.scope, m.collection)});
+  });
+  items.sort((a, b) => a.label < b.label ? -1 : (a.label > b.label ? 1 : 0));
+
+  let excluded = 0;
+  let excludedSeries = results && results[1] && results[1].data && results[1].data[0];
+  ((excludedSeries && excludedSeries.values) || []).forEach(point => {
+    let value = Number(point[1]);
+    if (Number.isFinite(value)) {
+      excluded = value;
+    }
+  });
+
+  return {
+    values: [""].concat(items.map(item => item.value)),
+    labels: ["All collections"].concat(items.map(item => item.label)),
+    count: items.length,
+    excluded: excluded
+  };
 }
 
 let service = {
@@ -238,7 +316,10 @@ let service = {
   },
   maybeGetLabelOperator: function (statNamePlusLabelName) {
     return labelOperators[statNamePlusLabelName];
-  }
+  },
+  encodeCbasCollectionItem: encodeCbasCollectionItem,
+  decodeCbasCollectionItem: decodeCbasCollectionItem,
+  cbasCollectionItems: cbasCollectionItems
 };
 
 service["7.2"] = {
@@ -305,6 +386,13 @@ function propertiesToArray(obj) {
 
 function getStatAdditionalConfig(statName) {
   switch (statName) {
+  //per Analytics collection; "bucket" is the KV source's label, not the
+  //dashboard's bucket, so never filter on it
+  case "@cbas-.@items.cbas_ingestion_collection_records_total":
+    return {applyFunctions: ["irate", "sum"], bucket: null};
+  case "@cbas-.@items.cbas_dcp_freshness_lag_seconds":
+    return {applyFunctions: ["max"], nodesAggregation: "max", bucket: null};
+
   case "@kv-.kv_ep_active_ahead_exceptions":
     return {metric: {name: "kv_ep_ahead_exceptions", state:"active"}, applyFunctions: ["irate"]};
   case "@kv-.kv_ep_replica_ahead_exceptions":
@@ -1150,6 +1238,20 @@ function get764CompatDesc() {
           unit: "number/sec",
           title: "Index Drain Rate",
           desc: "Number of documents written from memory to index storage",
+        }
+      },
+      "@cbas-": {
+        "@items": {
+          "cbas_ingestion_collection_records_total": {
+            unit: "number/sec",
+            title: "Collection Ingest Rate",
+            desc: "Records written to the collection per second, not counting deletions. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_dcp_freshness_lag_seconds": {
+            unit: "second",
+            title: "Collection Freshness Lag",
+            desc: "Seconds the collection's ingestion is behind its source, on the node furthest behind. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          }
         }
       }
     }

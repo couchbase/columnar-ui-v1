@@ -163,6 +163,7 @@ function mnStatisticsGroupsController($scope, $uibModal, $timeout,
   $scope.$watch("mnStatsGroupsCtl.items.xdcr", onItemChange);
   $scope.$watch("mnStatsGroupsCtl.items.fts", onItemChange);
   $scope.$watch("mnStatsGroupsCtl.items.kv", onItemChange);
+  $scope.$watch("mnStatsGroupsCtl.items.cbas", onItemChange);
 
   function getGroup() {
     return $scope.statisticsNewCtl.groupsById &&
@@ -336,6 +337,15 @@ function mnStatisticsNewController($scope, mnStatisticsNewService, $state, $http
   }
 
   function initItemsDropdownSelect() {
+    if ($scope.rbac.cluster.collection['.:.:.'].stats.read) {
+      new mnPoller($scope, function () {
+        return mnStatisticsNewService.getCbasCollectionItems(vm.zoom);
+      })
+        .setInterval(30000)
+        .subscribe("cbasItems", vm)
+        .cycle();
+    }
+
     if ($scope.rbac.cluster.tasks.read) {
       new mnPoller($scope, function () {
         return mnTasksDetails.get().then(function (rv) {

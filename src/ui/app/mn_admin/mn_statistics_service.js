@@ -73,6 +73,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     tickMultiFormat: multiFormat,
     packStatsConfig: packStatsConfig,
     postStatsRange: postStatsRange,
+    getCbasCollectionItems: getCbasCollectionItems,
     createStatsPoller: createStatsPoller,
     mnAdminStatsPoller: createStatsPoller(rootScope),
     getChartStep: function (zoom) {
@@ -455,6 +456,25 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     });
   }
 
+  //Options for the Analytics collection picker: the collections that have
+  //reported per-collection ingestion metrics over the dashboard's zoom (at
+  //least the last 15 minutes), plus how many the limit leaves out.
+  function getCbasCollectionItems(zoom) {
+    return postStatsRange([{
+      metric: [{label: "name", value: "cbas_ingestion_collection_records_total"}],
+      nodesAggregation: "none",
+      start: Math.min(-900, 0 - rangeZoomToSec(zoom)),
+      step: Math.max(60, rangeZoomToStep(zoom))
+    }, {
+      metric: [{label: "name", value: "cbas_ingestion_collection_metrics_collections"},
+               {label: "state", value: "excluded"}],
+      applyFunctions: ["sum"],
+      nodesAggregation: "sum",
+      start: -60,
+      step: 10
+    }]).then(resp => mnStatisticsDescription.cbasCollectionItems(resp.data));
+  }
+
   function getServiceNameFromDescriptionPath(descPath) {
     var splitted = descPath.split(".");
     return splitted[0].substring(1, splitted[0].length-1);
@@ -767,7 +787,21 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
             size: "small",
             specificStat: false
           }]
-        }]
+        }].concat(mnPoolDefault.export.compat.atLeast764 ? [{
+          //the group header offers a collection picker, because these are
+          //@items stats; "All collections" is its default
+          name: "Collections",
+          enterprise: true,
+          charts: [{
+            stats: {"@cbas-.@items.cbas_ingestion_collection_records_total": true},
+            size: "small",
+            specificStat: false
+          }, {
+            stats: {"@cbas-.@items.cbas_dcp_freshness_lag_seconds": true},
+            size: "small",
+            specificStat: false
+          }]
+        }] : [])
     }]
   }
 }

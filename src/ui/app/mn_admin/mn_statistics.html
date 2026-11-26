@@ -286,6 +286,39 @@
             </mn-select>
 
           </div>
+          <!-- unlike the selectors above, this one stays visible with nothing
+               to pick, because the empty case needs explaining: per-collection
+               metrics are opt-in and capped -->
+          <div
+             ng-if="mnStatsGroupsCtl.enabledItems['@cbas-'] && statisticsNewCtl.cbasItems"
+             ng-init="mnStatsGroupsCtl.items.cbas = mnStatsGroupsCtl.items.cbas || ''"
+             class="row flex-wrap margin-left-1 cbas-collection-picker">
+
+            <strong class="margin-right-quarter">Collection</strong>
+            <mn-select
+               ng-if="statisticsNewCtl.cbasItems.count"
+               class="inline max-width-3"
+               ng-model="mnStatsGroupsCtl.items.cbas"
+               values="statisticsNewCtl.cbasItems.values"
+               labels="statisticsNewCtl.cbasItems.labels"
+               mn-horizontal-align="'right'"
+               has-search="true">
+            </mn-select>
+            <span
+               ng-if="!statisticsNewCtl.cbasItems.count"
+               class="text-smaller grayblack-3 cbas-collection-picker-none">
+              No collections report per-collection metrics. Select them with
+              the ingestionCollectionMetrics setting.
+            </span>
+            <span
+               ng-if="statisticsNewCtl.cbasItems.excluded > 0"
+               class="text-smaller grayblack-3 margin-left-half cbas-collection-picker-excluded">
+              {{statisticsNewCtl.cbasItems.excluded}}
+              {{statisticsNewCtl.cbasItems.excluded == 1 ? 'collection is' : 'collections are'}}
+              left out by ingestionCollectionMetricsLimit.
+            </span>
+
+          </div>
         </div>
 
         <button
