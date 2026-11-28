@@ -664,31 +664,31 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
       name: "Cluster Overview",
       uiid: "mn-cluster-overview",
       desc: "Stats showing the general health of your cluster. Customize and/or make your own dashboard with \"new dashboard... \" below.",
-      groups: [{
-        name: "Node Resources",
-        uiid: "mn-cluster-overview-group",
-        charts: [{
-          stats: {"@system.cpu_utilization_rate": true},
-          size: "medium",
-          specificStat: true // for single-stat chart
-        }, {
-          stats: {"@system.rest_requests": true},
-          size: "medium",
-          specificStat: true
-        }, {
-          stats: {"@system.mem_actual_free": true},
-          size: "medium",
-          specificStat: false
-        }, {
-          stats: {"@system.swap_used": true},
-          size: "medium",
-          specificStat: true
-        }]
-      },
+      groups: [
         {
-          name: "Operational Insights",
+          name: "Service Overview",
+          //the group opened by default
+          uiid: "mn-cluster-overview-group",
           enterprise: true,
-          charts: [{
+          //whether the service is up, and how often it changes state, lead,
+          //then the nodes it runs on; REST request rate is left out, since
+          //the service is rarely reached through the cluster manager's port
+          charts: (mnPoolDefault.export.compat.atLeast764 ? [
+            cbasChart(["@cbas.cbas_cluster_state_active"]),
+            cbasChart(["@cbas.cbas_cluster_state_transitions_total"])
+          ] : []).concat([{
+            stats: {"@system.cpu_utilization_rate": true},
+            size: "small",
+            specificStat: true
+          }, {
+            stats: {"@system.mem_actual_free": true},
+            size: "small",
+            specificStat: false
+          }, {
+            stats: {"@system.swap_used": true},
+            size: "small",
+            specificStat: true
+          }, {
             stats: (mnPoolDefault.export.compat.atLeast76 ?
                 {"@cbas-.cbas_incoming_records_total": true} :
                 {"@cbas-.cbas/incoming_records_count": true}),
@@ -700,12 +700,9 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
                 {"@cbas-.cbas_failed_to_parse_records_count": true}),
             size: "small",
             specificStat: true
+
           }, {
-            stats: {"@cbas-.cbas/failed_at_parser_records_count_total": true},
-            size: "small",
-            specificStat: true
-          }, {
-            stats: {"@cbas.cbas_heap_used": true},
+            stats: {"@cbas.cbas_heap_memory_used_bytes": true},
             size: "small",
             specificStat: true
           }, {
@@ -723,11 +720,12 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
             size: "small",
             specificStat: true
           }, {
-            stats: {"@cbas.cbas_io_reads": true},
+            //only where the OS reports per-process I/O, as Linux does
+            stats: {"@cbas.cbas_io_reads_total": true},
             size: "small",
             specificStat: true
           }, {
-            stats: {"@cbas.cbas_io_writes": true},
+            stats: {"@cbas.cbas_io_writes_total": true},
             size: "small",
             specificStat: true
           }, {
@@ -775,33 +773,122 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
             size: "small",
             specificStat: true
           }, {
-            stats: {"@cbas.cbas_http_requests_failed_400_total": true,
-              "@cbas.cbas_http_requests_failed_401_total": true,
-              "@cbas.cbas_http_requests_failed_403_total": true,
-              "@cbas.cbas_http_requests_failed_404_total": true,
-              "@cbas.cbas_http_requests_failed_405_total": true,
-              "@cbas.cbas_http_requests_failed_409_total": true,
-              "@cbas.cbas_http_requests_failed_413_total": true,
-              "@cbas.cbas_http_requests_failed_500_total": true,
-              "@cbas.cbas_http_requests_failed_503_total": true},
+            stats: (mnPoolDefault.export.compat.atLeast764 ?
+                {"@cbas.cbas_http_requests_failed_total": true} :
+                {"@cbas.cbas_http_requests_failed_400_total": true,
+                 "@cbas.cbas_http_requests_failed_401_total": true,
+                 "@cbas.cbas_http_requests_failed_403_total": true,
+                 "@cbas.cbas_http_requests_failed_404_total": true,
+                 "@cbas.cbas_http_requests_failed_405_total": true,
+                 "@cbas.cbas_http_requests_failed_409_total": true,
+                 "@cbas.cbas_http_requests_failed_413_total": true,
+                 "@cbas.cbas_http_requests_failed_500_total": true,
+                 "@cbas.cbas_http_requests_failed_503_total": true}),
             size: "small",
             specificStat: false
-          }]
-        }].concat(mnPoolDefault.export.compat.atLeast764 ? [{
-          //the group header offers a collection picker, because these are
-          //@items stats; "All collections" is its default
-          name: "Collections",
-          enterprise: true,
-          charts: [{
-            stats: {"@cbas-.@items.cbas_ingestion_collection_records_total": true},
-            size: "small",
-            specificStat: false
-          }, {
-            stats: {"@cbas-.@items.cbas_dcp_freshness_lag_seconds": true},
-            size: "small",
-            specificStat: false
-          }]
-        }] : [])
+          }])
+        }].concat(mnPoolDefault.export.compat.atLeast764 ? cbasPresetGroups() : [])
     }]
+  }
+
+  //A chart of one stat shows a line per node; a chart of several shows each
+  //stat across the cluster, aggregated as its description says.
+  function cbasChart(stats) {
+    return {
+      stats: stats.reduce((acc, stat) => {
+        acc[stat] = true;
+        return acc;
+      }, {}),
+      size: "small",
+      specificStat: stats.length == 1
+    };
+  }
+
+  function cbasGroup(name, charts) {
+    return {
+      name: name,
+      enterprise: true,
+      charts: charts.map(cbasChart)
+    };
+  }
+
+  //The focused default set; the chart builder offers the rest of the
+  //Analytics stats in mn_statistics_description.js
+  function cbasPresetGroups() {
+    return [
+      cbasGroup("Requests", [
+        ["@cbas.cbas_request_duration_p50", "@cbas.cbas_request_duration_p95"],
+        ["@cbas.cbas_request_queue_wait_p95"],
+        ["@cbas.cbas_requests_failed_total",
+         "@cbas.cbas_requests_rejected_total",
+         "@cbas.cbas_requests_cancelled_total"],
+        ["@cbas.cbas_client_requests_java",
+         "@cbas.cbas_client_requests_dotnet",
+         "@cbas.cbas_client_requests_cxx_core",
+         "@cbas.cbas_client_requests_go",
+         "@cbas.cbas_client_requests_python",
+         "@cbas.cbas_client_requests_none",
+         "@cbas.cbas_client_requests_other"]
+      ]),
+      cbasGroup("Ingestion", [
+        ["@cbas.cbas_link_state_running", "@cbas.cbas_link_state_temporarily_failed"],
+        ["@cbas.cbas_link_dcp_freshness_lag_seconds"],
+        ["@cbas.cbas_link_dcp_freshness_collections_behind"],
+        ["@cbas.cbas_dcp_seqno_lag"],
+        ["@cbas.cbas_ingestion_blocked_seconds_total"],
+        ["@cbas.cbas_ingestion_reconnects_total"]
+      ]),
+      {
+        //the group header offers a collection picker, because these are
+        //@items stats; "All collections" is its default
+        name: "Collections",
+        enterprise: true,
+        charts: [{
+          stats: {"@cbas-.@items.cbas_ingestion_collection_records_total": true},
+          size: "small",
+          specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_dcp_freshness_lag_seconds": true},
+          size: "small",
+          specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_collection_dcp_seqno_lag": true},
+          size: "small",
+          specificStat: false
+        }, {
+          //progress is the ratio; the two lines meet when it is caught up
+          stats: {"@cbas-.@items.cbas_ingestion_collection_items_ingested": true,
+                  "@cbas-.@items.cbas_ingestion_collection_items_to_ingest": true},
+          size: "small",
+          specificStat: false
+        }]
+      },
+      cbasGroup("Storage", [
+        ["@cbas.cbas_lsm_disk_components", "@cbas.cbas_lsm_disk_components_max"],
+        ["@cbas.cbas_lsm_merge_backlog_components"],
+        ["@cbas.cbas_flush_p95", "@cbas.cbas_merge_p95"],
+        ["@cbas.cbas_failed_flush_ops_total", "@cbas.cbas_failed_merge_ops_total"]
+      ]),
+      cbasGroup("Memory and Admission", [
+        ["@cbas.cbas_heap_memory_used_bytes", "@cbas.cbas_heap_memory_max_bytes"],
+        ["@cbas.cbas_direct_memory_used_bytes"],
+        ["@cbas.cbas_gc_time_seconds_total"],
+        ["@cbas.cbas_job_memory_reserved_bytes", "@cbas.cbas_job_memory_budget_bytes"],
+        ["@cbas.cbas_job_admission_wait_p95"],
+        ["@cbas.cbas_spill_used_bytes"]
+      ]),
+      cbasGroup("Blob Storage", [
+        ["@cbas.cbas_cloud_cache_used_bytes", "@cbas.cbas_cloud_cache_capacity_bytes"],
+        ["@cbas.cbas_remote_storage_request_p50", "@cbas.cbas_remote_storage_request_p95"],
+        ["@cbas.cbas_remote_storage_request_errors_total"],
+        ["@cbas.cbas_remote_storage_read_requests_throttled_total",
+         "@cbas.cbas_remote_storage_write_requests_throttled_total"],
+        ["@cbas.cbas_cloud_access_refresh_p95"]
+      ]),
+      cbasGroup("Kafka Links", [
+        ["@cbas.cbas_stream_consumer_lag_records"],
+        ["@cbas.cbas_stream_dead_letter_records_total"]
+      ])
+    ];
   }
 }

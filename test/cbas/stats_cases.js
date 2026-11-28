@@ -26,6 +26,9 @@ import {ok, equal} from "./assert.js";
 
 const RECORDS = "@cbas-.@items.cbas_ingestion_collection_records_total";
 const LAG = "@cbas-.@items.cbas_dcp_freshness_lag_seconds";
+const SEQNO_LAG = "@cbas-.@items.cbas_collection_dcp_seqno_lag";
+const INGESTED = "@cbas-.@items.cbas_ingestion_collection_items_ingested";
+const TO_INGEST = "@cbas-.@items.cbas_ingestion_collection_items_to_ingest";
 
 var counter = 0;
 
@@ -261,22 +264,176 @@ export default [
     equal(result.excluded, 2);
   }],
 
-  ['the preset dashboard has the collection group with both charts', function () {
-    var env = makeEnv();
-    var store = env.injector.get('mnStoreService');
-    // as mnUserRolesService.createPresetScenarios does before adding them
-    ["scenarios", "groups", "charts"].forEach(function (name) {
-      store.createStore(name, {keyPath: "id"});
-    });
-    env.service.doAddPresetScenario();
-    var group = store.store("groups").share().filter(function (one) {
-      return one.name === "Collections";
-    })[0];
+  ['the preset dashboard has the collection group with its charts', function () {
+    var group = presetGroups()["Collections"];
     ok(group, 'the preset has the collection group');
-    var stats = group.charts.map(function (id) {
-      return Object.keys(store.store("charts").get(id).stats)[0];
+    equal(JSON.stringify(group.map(function (chart) { return Object.keys(chart.stats); })),
+          JSON.stringify([[RECORDS], [LAG], [SEQNO_LAG], [INGESTED, TO_INGEST]]));
+  }],
+
+  ['the new per-collection stats are summed and never filter the source bucket', function () {
+    [SEQNO_LAG, INGESTED, TO_INGEST].forEach(function (stat) {
+      var cfg = packFor(stat, statsDesc.encodeCbasCollectionItem("Default", "s", "c"),
+                        "travel-sample")[0];
+      var labels = labelsOf(cfg);
+      equal(labels.bucket, undefined, stat);
+      equal(labels.collection, "c", stat);
+      equal(JSON.stringify(cfg.applyFunctions), '["sum"]', stat);
+      equal(cfg.nodesAggregation, "sum", stat);
     });
-    equal(JSON.stringify(stats), JSON.stringify([RECORDS, LAG]));
+  }],
+
+  ['the ingestion target is not titled as a backlog', function () {
+    // both lines read the same once a collection has caught up, which a
+    // title saying "to ingest" makes look like work still outstanding
+    equal(describedAt(TO_INGEST).title, "Collection Source Items");
+    ok(/Collection Source Items/.test(describedAt(INGESTED).desc),
+       'the ingested count names the target it counts up to');
+  }],
+
+  // --------------------------------------------------------- MB-75717 groups
+
+  ['every preset Analytics chart names a stat the description has', function () {
+    // a chart whose stat is not described is dropped when the query is built,
+    // and shows nothing: how Heap Used and the I/O rates went dark
+    var groups = presetGroups();
+    var checked = 0;
+    Object.keys(groups).forEach(function (name) {
+      groups[name].forEach(function (chart) {
+        Object.keys(chart.stats).forEach(function (path) {
+          if (!/^@cbas|cbas$/.test(path)) {
+            return;
+          }
+          ok(describedAt(path), name + ': ' + path + ' is not in the 7.6.4 description');
+          checked += 1;
+        });
+      });
+    });
+    ok(checked > 40, 'expected the Analytics groups, checked ' + checked);
+  }],
+
+  ['the preset has a group for each area of the service', function () {
+    var groups = presetGroups();
+    ["Service Overview",
+     "Requests", "Ingestion",
+     "Collections", "Storage",
+     "Memory and Admission",
+     "Blob Storage",
+     "Kafka Links"].forEach(function (name) {
+      ok(groups[name] && groups[name].length, name + ' is in the preset');
+    });
+    // the console is the product, so a group name need not repeat it
+    Object.keys(groups).forEach(function (name) {
+      ok(!/operational insights|columnar/i.test(name), name + ' names the product');
+    });
+  }],
+
+  ['the service state leads the Service Overview group, and has no group of its own', function () {
+    var groups = presetGroups();
+    var first = groups["Service Overview"].slice(0, 2).map(function (chart) {
+      return Object.keys(chart.stats).join();
+    });
+    equal(JSON.stringify(first),
+          JSON.stringify(["@cbas.cbas_cluster_state_active",
+                          "@cbas.cbas_cluster_state_transitions_total"]));
+    equal(groups["Cluster"], undefined);
+  }],
+
+  ['the node charts follow the service state, and have no group of their own', function () {
+    var groups = presetGroups();
+    var stats = groups["Service Overview"].slice(2, 5).map(function (chart) {
+      return Object.keys(chart.stats).join();
+    });
+    equal(JSON.stringify(stats),
+          JSON.stringify(["@system.cpu_utilization_rate", "@system.mem_actual_free",
+                          "@system.swap_used"]));
+    equal(groups["Node Resources"], undefined);
+    // :8091 REST traffic says little about a service its clients reach elsewhere
+    Object.keys(groups).forEach(function (name) {
+      groups[name].forEach(function (chart) {
+        ok(!chart.stats["@system.rest_requests"], name + ' charts the REST request rate');
+      });
+    });
+  }],
+
+  ['the group that opens by default is Service Overview', function () {
+    // the dashboard route opens the group carrying this uiid
+    equal(presetGroupRecords()["Service Overview"].uiid, "mn-cluster-overview-group");
+  }],
+
+  ['the charts that showed nothing point at metrics the service exports', function () {
+    var stats = presetGroups()["Service Overview"].reduce(function (acc, chart) {
+      return acc.concat(Object.keys(chart.stats));
+    }, []);
+    ["@cbas.cbas_heap_used", "@cbas.cbas_io_reads", "@cbas.cbas_io_writes",
+     "@cbas-.cbas/failed_at_parser_records_count_total",
+     "@cbas.cbas_http_requests_failed_400_total"].forEach(function (gone) {
+      ok(stats.indexOf(gone) < 0, gone + ' is still charted');
+    });
+    ["@cbas.cbas_heap_memory_used_bytes", "@cbas.cbas_io_reads_total",
+     "@cbas.cbas_io_writes_total", "@cbas.cbas_http_requests_failed_total"].forEach(function (stat) {
+      ok(stats.indexOf(stat) >= 0, stat + ' is charted');
+    });
+  }],
+
+  ['every described Analytics stat has a title, unit and description', function () {
+    var cbas = statsDesc["7.6.4"].stats["@cbas"];
+    Object.keys(cbas).forEach(function (name) {
+      var desc = cbas[name];
+      ok(desc.title && desc.unit && desc.desc, name + ' has title, unit and desc');
+      ok(!/columnar/i.test(desc.title + desc.desc), name + ' names the product by an old name');
+    });
+  }],
+
+  ['a histogram is a quantile of each node, and the worst node across the cluster', function () {
+    var cfg = packOne("@cbas.cbas_request_duration_p95");
+    equal(labelsOf(cfg).name, "cbas_request_duration_seconds_bucket");
+    // ns_server turns the sum into "sum by (le)" because a quantile follows
+    equal(JSON.stringify(cfg.applyFunctions), '["rate","sum","p95"]');
+    equal(cfg.nodesAggregation, "max");
+    // one node chosen: the same quantile, of that node only
+    var one = packOne("@cbas.cbas_request_duration_p95", "n1:8091");
+    equal(JSON.stringify(one.applyFunctions), '["rate","sum","p95"]');
+    equal(one.nodesAggregation, undefined);
+  }],
+
+  ['a labelled counter is summed over its labels into one rate', function () {
+    ["@cbas.cbas_requests_rejected_total", "@cbas.cbas_ingestion_reconnects_total",
+     "@cbas.cbas_remote_storage_request_errors_total",
+     "@cbas.cbas_stream_dead_letter_records_total",
+     "@cbas.cbas_http_requests_failed_total"].forEach(function (stat) {
+      equal(JSON.stringify(packOne(stat).applyFunctions), '["irate","sum"]', stat);
+    });
+  }],
+
+  ['a state is one label value of the state gauge', function () {
+    var active = packOne("@cbas.cbas_cluster_state_active");
+    equal(labelsOf(active).name, "cbas_cluster_state");
+    equal(labelsOf(active).state, "active");
+    equal(active.nodesAggregation, "max", 'every node reports the controller\'s state');
+    var failed = labelsOf(packOne("@cbas.cbas_link_state_temporarily_failed"));
+    equal(failed.name, "cbas_link_state");
+    equal(failed.state, "temporarily_failed");
+  }],
+
+  ['client families that cover several clients match by pattern', function () {
+    var java = packOne("@cbas.cbas_client_requests_java").metric.filter(function (one) {
+      return one.label === "client";
+    })[0];
+    equal(java.value, "java-.*");
+    equal(java.operator, "=~");
+    var dotnet = packOne("@cbas.cbas_client_requests_dotnet").metric.filter(function (one) {
+      return one.label === "client";
+    })[0];
+    equal(dotnet.value, "dotnet");
+    equal(dotnet.operator, undefined, 'a single family is an exact match');
+  }],
+
+  ['per-node views of a link are maxed, not summed', function () {
+    // every node ingests each collection, so summing would count it per node
+    equal(packOne("@cbas.cbas_link_dcp_freshness_lag_seconds").nodesAggregation, "max");
+    equal(packOne("@cbas.cbas_link_dcp_freshness_collections_behind").nodesAggregation, "max");
+    equal(packOne("@cbas.cbas_dcp_seqno_lag").nodesAggregation, "sum");
   }]
 ];
 
@@ -292,4 +449,52 @@ function describedPaths(tree, prefix) {
     }
     return acc;
   }, []);
+}
+
+function describedAt(path) {
+  return path.split(".").reduce(function (acc, key) {
+    return acc && acc[key];
+  }, statsDesc["7.6.4"].stats);
+}
+
+function packOne(stat, node) {
+  var env = makeEnv();
+  return env.service.packStatsConfig({
+    node: node || "all",
+    zoom: "minute",
+    stats: {[stat]: true},
+    items: {},
+    specificStat: false
+  })[0];
+}
+
+// The preset group records by name.
+function presetGroupRecords() {
+  var env = makeEnv();
+  var store = env.injector.get('mnStoreService');
+  ["scenarios", "groups", "charts"].forEach(function (name) {
+    store.createStore(name, {keyPath: "id"});
+  });
+  env.service.doAddPresetScenario();
+  return store.store("groups").share().reduce(function (acc, group) {
+    acc[group.name] = group;
+    return acc;
+  }, {});
+}
+
+// The preset groups by name, each as its list of chart objects.
+function presetGroups() {
+  var env = makeEnv();
+  var store = env.injector.get('mnStoreService');
+  // as mnUserRolesService.createPresetScenarios does before adding them
+  ["scenarios", "groups", "charts"].forEach(function (name) {
+    store.createStore(name, {keyPath: "id"});
+  });
+  env.service.doAddPresetScenario();
+  return store.store("groups").share().reduce(function (acc, group) {
+    acc[group.name] = group.charts.map(function (id) {
+      return store.store("charts").get(id);
+    });
+    return acc;
+  }, {});
 }

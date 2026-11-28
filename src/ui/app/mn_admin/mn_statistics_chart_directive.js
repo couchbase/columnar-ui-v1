@@ -149,6 +149,8 @@ function mnStatisticsNewChartDirective(mnStatisticsNewService, mnFormatQuantityF
       case "bytes": return mnFormatQuantityFilter(d, 1024);
       case "bytes/sec": return mnFormatQuantityFilter(d, 1024) + "/s";
       case "second": return mnFormatQuantityFilter(d, 1000);
+      //time spent per second of wall clock, such as GC or blocked time
+      case "second/sec": return mnFormatQuantityFilter(d, 1000) + "s/s";
       case "millisecond": return mnFormatQuantityFilter(d / 1000, 1000) + "s"
       case "millisecond/sec": return mnFormatQuantityFilter(d / 1000, 1000) + "/s";
       case "microsecond": return mnFormatQuantityFilter(d / 1000000, 1000) + "s"

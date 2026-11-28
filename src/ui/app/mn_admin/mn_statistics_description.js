@@ -25,6 +25,9 @@ var labelOperators = {
 
   "@system.sysproc_mem_resident_java_cbas.proc": "=~",
 
+  "@cbas.cbas_client_requests_java.client": "=~",
+  "@cbas.cbas_client_requests_go.client": "=~",
+
   "@kv-.kv_dcp_backoff_other.connection_type": "not_any",
   "@kv-.kv_dcp_producer_count_other.connection_type": "not_any",
   "@kv-.kv_dcp_connection_count_other.connection_type": "not_any",
@@ -384,6 +387,19 @@ function propertiesToArray(obj) {
   return paths(obj);
 }
 
+//A quantile of an Analytics histogram on each node, over every label value.
+//ns_server turns the "sum" before a quantile into "sum by (le)", so this is
+//histogram_quantile(q, sum by (le) (rate(<name>_bucket[...]))). rate, not
+//irate: flushes, merges and blob requests come in bursts, and irate's last 2
+//samples are mostly empty between them. Across nodes the worst is shown: a
+//cluster-wide quantile needs every node's buckets, which a chart of one
+//chosen node would not have.
+function cbasQuantile(histogram, quantile) {
+  return {metric: {name: histogram + "_bucket"},
+          applyFunctions: ["rate", "sum", quantile],
+          nodesAggregation: "max"};
+}
+
 function getStatAdditionalConfig(statName) {
   switch (statName) {
   //per Analytics collection; "bucket" is the KV source's label, not the
@@ -392,6 +408,98 @@ function getStatAdditionalConfig(statName) {
     return {applyFunctions: ["irate", "sum"], bucket: null};
   case "@cbas-.@items.cbas_dcp_freshness_lag_seconds":
     return {applyFunctions: ["max"], nodesAggregation: "max", bucket: null};
+  case "@cbas-.@items.cbas_collection_dcp_seqno_lag":
+  case "@cbas-.@items.cbas_ingestion_collection_items_ingested":
+  case "@cbas-.@items.cbas_ingestion_collection_items_to_ingest":
+    return {applyFunctions: ["sum"], bucket: null};
+
+  //Analytics service stats. Each must come down to one series per node, so
+  //labelled metrics are summed (or maxed) over their labels. Histograms are
+  //charted as a quantile of each node's rate, and the worst node is shown.
+  //Ratios (reserved/budget, ingested/to ingest, used/capacity) are charted as
+  //their two halves on one chart, since a stat cannot divide.
+  case "@cbas.cbas_cluster_state_active":
+    return {metric: {name: "cbas_cluster_state", state: "active"},
+            nodesAggregation: "max"};
+  case "@cbas.cbas_link_state_running":
+    return {metric: {name: "cbas_link_state", state: "running"},
+            applyFunctions: ["sum"]};
+  case "@cbas.cbas_link_state_temporarily_failed":
+    return {metric: {name: "cbas_link_state", state: "temporarily_failed"},
+            applyFunctions: ["sum"]};
+  case "@cbas.cbas_client_requests_java":
+    return {metric: {name: "cbas_client_requests_total", client: "java-.*"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_client_requests_dotnet":
+    return {metric: {name: "cbas_client_requests_total", client: "dotnet"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_client_requests_cxx_core":
+    return {metric: {name: "cbas_client_requests_total", client: "cxx-core"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_client_requests_go":
+    return {metric: {name: "cbas_client_requests_total", client: "go-.*"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_client_requests_python":
+    return {metric: {name: "cbas_client_requests_total", client: "python-httpx"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_client_requests_none":
+    return {metric: {name: "cbas_client_requests_total", client: "none"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_client_requests_other":
+    return {metric: {name: "cbas_client_requests_total", client: "other"},
+            applyFunctions: ["irate", "sum"]};
+
+  case "@cbas.cbas_request_duration_p50":
+    return cbasQuantile("cbas_request_duration_seconds", "p50");
+  case "@cbas.cbas_request_duration_p95":
+    return cbasQuantile("cbas_request_duration_seconds", "p95");
+  case "@cbas.cbas_request_duration_p99":
+    return cbasQuantile("cbas_request_duration_seconds", "p99");
+  case "@cbas.cbas_request_queue_wait_p95":
+    return cbasQuantile("cbas_request_queue_wait_seconds", "p95");
+  case "@cbas.cbas_global_recovery_p90":
+    return cbasQuantile("cbas_global_recovery_seconds", "p90");
+  case "@cbas.cbas_flush_p95":
+    return cbasQuantile("cbas_flush_seconds", "p95");
+  case "@cbas.cbas_merge_p95":
+    return cbasQuantile("cbas_merge_seconds", "p95");
+  case "@cbas.cbas_job_admission_wait_p95":
+    return cbasQuantile("cbas_job_admission_wait_seconds", "p95");
+  case "@cbas.cbas_remote_storage_request_p50":
+    return cbasQuantile("cbas_remote_storage_request_seconds", "p50");
+  case "@cbas.cbas_remote_storage_request_p95":
+    return cbasQuantile("cbas_remote_storage_request_seconds", "p95");
+  case "@cbas.cbas_cloud_access_refresh_p95":
+    return cbasQuantile("cbas_cloud_access_refresh_seconds", "p95");
+
+  case "@cbas.cbas_http_requests_failed_total":
+  case "@cbas.cbas_cluster_state_transitions_total":
+  case "@cbas.cbas_requests_rejected_total":
+  case "@cbas.cbas_requests_cancelled_total":
+  case "@cbas.cbas_ingestion_blocked_seconds_total":
+  case "@cbas.cbas_ingestion_reconnects_total":
+  case "@cbas.cbas_ingestion_source_parse_failures_total":
+  case "@cbas.cbas_remote_storage_request_errors_total":
+  case "@cbas.cbas_stream_dead_letter_records_total":
+    return {applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_cluster_state_read_failures_total":
+  case "@cbas.cbas_requests_failed_total":
+  case "@cbas.cbas_failed_flush_ops_total":
+  case "@cbas.cbas_failed_merge_ops_total":
+  case "@cbas.cbas_remote_storage_read_requests_throttled_total":
+  case "@cbas.cbas_remote_storage_write_requests_throttled_total":
+    return {applyFunctions: ["irate"]};
+  case "@cbas.cbas_dcp_seqno_lag":
+  case "@cbas.cbas_stream_consumer_lag_records":
+    return {applyFunctions: ["sum"]};
+  //every node ingests each collection, so a node's own view is the most it
+  //can be; summing would count a collection once per node
+  case "@cbas.cbas_link_dcp_freshness_lag_seconds":
+    return {applyFunctions: ["max"], nodesAggregation: "max"};
+  case "@cbas.cbas_link_dcp_freshness_collections_behind":
+    return {applyFunctions: ["sum"], nodesAggregation: "max"};
+  case "@cbas.cbas_lsm_disk_components_max":
+    return {nodesAggregation: "max"};
 
   case "@kv-.kv_ep_active_ahead_exceptions":
     return {metric: {name: "kv_ep_ahead_exceptions", state:"active"}, applyFunctions: ["irate"]};
@@ -608,9 +716,6 @@ function getStatAdditionalConfig(statName) {
 
   case "@cbas-.cbas_failed_to_parse_records_count_total":
     return {metric: {name: "cbas_failed_to_parse_records_count"}, applyFunctions: ["sum"]};
-
-  case "@cbas.cbas_http_requests_failed_total":
-    return {applyFunctions: ["sum"], bucket: null};
 
   case "@cbas.cbas_http_requests_failed_400_total":
     return {metric: {name: "cbas_http_requests_failed_total", code: "400"}, applyFunctions: ["sum"]};
@@ -1130,7 +1235,7 @@ function get76CompatDesc() {
           metric: {name: "cbas_gc_time_milliseconds_total"},
         },
         "cbas_gc_time_seconds_total": {
-          unit: "millisecond/sec",
+          unit: "second/sec",
           title: "Garbage Collection Time",
           desc: "The amount of time in seconds spent performing JVM garbage collections for Operational Insights node.",
           metric: {name: "cbas_gc_time_seconds_total"},
@@ -1251,7 +1356,287 @@ function get764CompatDesc() {
             unit: "second",
             title: "Collection Freshness Lag",
             desc: "Seconds the collection's ingestion is behind its source, on the node furthest behind. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_dcp_seqno_lag": {
+            unit: "number",
+            title: "Collection Seqno Lag",
+            desc: "Number of KV seqnos the collection's ingestion trails its source by, summed over the nodes; 0 when caught up. Not reported while the link is disconnected. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_ingestion_collection_items_ingested": {
+            unit: "number",
+            title: "Collection Items Ingested",
+            desc: "Number of items the collection's ingestion has taken in, summed over the nodes. It counts up to Collection Source Items: the two meet when the collection has caught up. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_ingestion_collection_items_to_ingest": {
+            unit: "number",
+            title: "Collection Source Items",
+            desc: "Item count of the collection's KV source, fixed when its ingestion started: the target Collection Items Ingested counts up to, not a backlog. Not reported while the item count is unknown. Only collections selected by the ingestionCollectionMetrics setting report it.",
           }
+        }
+      },
+      "@cbas": {
+        // cluster health
+        "cbas_cluster_state_active": {
+          unit: "number",
+          title: "Cluster Active",
+          desc: "1 while the cluster is active and ready for requests; 0 while it is unusable, pending, recovering, shutting down or needs a rebalance, or when its state could not be read.",
+        },
+        "cbas_cluster_state_transitions_total": {
+          unit: "number/sec",
+          title: "Cluster State Changes",
+          desc: "Changes of the cluster state per second, such as leaving active for recovering. Catches a cluster that leaves active and returns between 2 samples. Counted by the cluster controller.",
+        },
+        "cbas_cluster_state_read_failures_total": {
+          unit: "number/sec",
+          title: "Cluster State Read Failures",
+          desc: "Times per second a node could not read the cluster state from the cluster controller.",
+        },
+        "cbas_global_recovery_p90": {
+          unit: "second",
+          title: "Global Recovery Time (p90)",
+          desc: "90th percentile of the seconds the cluster spent in global recovery, over recoveries that ended in the period shown. Empty when none did. Reported by the cluster controller.",
+        },
+
+        // requests
+        "cbas_request_duration_p50": {
+          unit: "second",
+          title: "Request Time (p50)",
+          desc: "Median seconds taken by a client request, from its receipt to the end of its response, whatever its result. With all nodes selected, the node with the slowest median.",
+        },
+        "cbas_request_duration_p95": {
+          unit: "second",
+          title: "Request Time (p95)",
+          desc: "95th percentile of the seconds taken by a client request, from its receipt to the end of its response, whatever its result. With all nodes selected, the node with the slowest requests.",
+        },
+        "cbas_request_duration_p99": {
+          unit: "second",
+          title: "Request Time (p99)",
+          desc: "99th percentile of the seconds taken by a client request, from its receipt to the end of its response, whatever its result. With all nodes selected, the node with the slowest requests.",
+        },
+        "cbas_request_queue_wait_p95": {
+          unit: "second",
+          title: "Request Queue Wait (p95)",
+          desc: "95th percentile of the seconds a request waited in an HTTP server's work queue before it started executing. With all nodes selected, the node with the longest waits.",
+        },
+        "cbas_requests_rejected_total": {
+          unit: "number/sec",
+          title: "Rejected Requests",
+          desc: "Requests per second refused before they started executing, for any reason: a full queue, a cluster that is not active, a node that is not a member or is restarting, an unreachable cluster controller, or a job too big for the cluster.",
+        },
+        "cbas_requests_cancelled_total": {
+          unit: "number/sec",
+          title: "Cancelled Requests",
+          desc: "Client requests per second cancelled before they completed, because their timeout expired, the client closed its connection or a user cancelled them.",
+        },
+        "cbas_requests_failed_total": {
+          unit: "number/sec",
+          title: "Failed Requests",
+          desc: "Requests per second that failed, counted by the cluster controller, including requests cancelled while it was executing them.",
+        },
+        "cbas_http_requests_failed_total": {
+          unit: "number/sec",
+          title: "HTTP Failure Rate",
+          desc: "HTTP requests per second that failed, whatever their status code.",
+        },
+        "cbas_client_requests_java": {
+          unit: "number/sec",
+          title: "Java SDK Requests",
+          desc: "Query requests per second sent by the Java, Kotlin and Scala SDKs, as told by their User-Agent header.",
+        },
+        "cbas_client_requests_dotnet": {
+          unit: "number/sec",
+          title: ".NET SDK Requests",
+          desc: "Query requests per second sent by the .NET SDKs, as told by their User-Agent header.",
+        },
+        "cbas_client_requests_cxx_core": {
+          unit: "number/sec",
+          title: "C++ Core SDK Requests",
+          desc: "Query requests per second sent by the SDKs built on the C++ core (the Python, Node.js, Ruby and PHP operational SDKs), as told by their User-Agent header.",
+        },
+        "cbas_client_requests_go": {
+          unit: "number/sec",
+          title: "Go SDK Requests",
+          desc: "Query requests per second sent by the Go SDKs, as told by their User-Agent header.",
+        },
+        "cbas_client_requests_python": {
+          unit: "number/sec",
+          title: "Python SDK Requests",
+          desc: "Query requests per second sent by the Python SDK that sends its HTTP library's default User-Agent.",
+        },
+        "cbas_client_requests_none": {
+          unit: "number/sec",
+          title: "Requests With No User-Agent",
+          desc: "Query requests per second that carried no User-Agent header, as the Node.js SDKs send.",
+        },
+        "cbas_client_requests_other": {
+          unit: "number/sec",
+          title: "Other Client Requests",
+          desc: "Query requests per second from clients not recognized by their User-Agent header, such as a browser or curl.",
+        },
+
+        // links and ingestion
+        "cbas_link_state_running": {
+          unit: "number",
+          title: "Links Running",
+          desc: "Number of link and bucket pairs whose ingestion is running. Reported by the cluster controller.",
+        },
+        "cbas_link_state_temporarily_failed": {
+          unit: "number",
+          title: "Links Failed",
+          desc: "Number of link and bucket pairs whose ingestion has failed and is waiting to recover. Reported by the cluster controller.",
+        },
+        "cbas_link_dcp_freshness_lag_seconds": {
+          unit: "second",
+          title: "Link Freshness Lag",
+          desc: "Seconds the furthest-behind collection on any link is behind its source. Reported for every collection, whatever the ingestionCollectionMetrics setting selects.",
+        },
+        "cbas_link_dcp_freshness_collections_behind": {
+          unit: "number",
+          title: "Collections Behind",
+          desc: "Number of collections whose freshness lag is greater than 0, on the node with the most. A lower bound when nodes are behind on different collections.",
+        },
+        "cbas_dcp_seqno_lag": {
+          unit: "number",
+          title: "Ingestion Seqno Lag",
+          desc: "Number of KV seqnos the collections trail their sources by, summed over the collections, buckets and nodes.",
+        },
+        "cbas_ingestion_blocked_seconds_total": {
+          unit: "second/sec",
+          title: "Ingestion Blocked Time",
+          desc: "Seconds per second that writers spent blocked, waiting for memory components to flush, for the memory component budget, or for the transaction log. Summed over writer threads, so it can exceed 1 second per second.",
+        },
+        "cbas_ingestion_reconnects_total": {
+          unit: "number/sec",
+          title: "Ingestion Interruptions",
+          desc: "Interruptions of ingestion per second: reconnects, suspensions for a DDL statement or a rebalance, disconnects and failed ingestion jobs. Reported by the cluster controller.",
+        },
+        "cbas_ingestion_source_parse_failures_total": {
+          unit: "number/sec",
+          title: "Source Parse Failure Rate",
+          desc: "Documents per second from KV collections whose content failed to parse. The collections they feed receive them as deletions.",
+        },
+
+        // storage
+        "cbas_lsm_disk_components": {
+          unit: "number",
+          title: "LSM Disk Components",
+          desc: "Number of LSM disk components in all open index partitions. A steady rise means merges are not keeping up with flushes.",
+        },
+        "cbas_lsm_disk_components_max": {
+          unit: "number",
+          title: "Most Components in a Partition",
+          desc: "Most LSM disk components in any single open index partition, on the node with the most. When it reaches the merge policy's limit, flushes to that index stall until a merge finishes.",
+        },
+        "cbas_lsm_merge_backlog_components": {
+          unit: "number",
+          title: "Merge Backlog Components",
+          desc: "Number of LSM disk components that are inputs to a merge which has been scheduled or is running but has not finished.",
+        },
+        "cbas_flush_p95": {
+          unit: "second",
+          title: "Flush Time (p95)",
+          desc: "95th percentile of the seconds taken by a successful LSM flush, not counting time queued. With all nodes selected, the node with the slowest flushes.",
+        },
+        "cbas_merge_p95": {
+          unit: "second",
+          title: "Merge Time (p95)",
+          desc: "95th percentile of the seconds taken by a successful LSM merge, not counting time queued. With all nodes selected, the node with the slowest merges.",
+        },
+        "cbas_failed_flush_ops_total": {
+          unit: "number/sec",
+          title: "Failed Flushes",
+          desc: "LSM flush operations per second that failed.",
+        },
+        "cbas_failed_merge_ops_total": {
+          unit: "number/sec",
+          title: "Failed Merges",
+          desc: "LSM merge operations per second that failed.",
+        },
+
+        // memory and admission
+        "cbas_heap_memory_max_bytes": {
+          unit: "bytes",
+          title: "Heap Max",
+          desc: "Most bytes of JVM heap Operational Insights may use.",
+        },
+        "cbas_direct_memory_used_bytes": {
+          unit: "bytes",
+          title: "Direct Memory Used",
+          desc: "Bytes of JVM direct (off-heap) buffer memory used by Operational Insights.",
+        },
+        "cbas_job_memory_reserved_bytes": {
+          unit: "bytes",
+          title: "Job Memory Reserved",
+          desc: "Bytes of the cluster's job memory budget reserved by admitted jobs. Jobs queue once it reaches the budget. Reported by the cluster controller.",
+        },
+        "cbas_job_memory_budget_bytes": {
+          unit: "bytes",
+          title: "Job Memory Budget",
+          desc: "Bytes of memory the cluster can reserve for jobs: the sum of each node's job execution memory. Reported by the cluster controller.",
+        },
+        "cbas_job_admission_wait_p95": {
+          unit: "second",
+          title: "Job Admission Wait (p95)",
+          desc: "95th percentile of the seconds from a job's creation to its admission against the cluster's memory and core budget, including time in the job queue. Reported by the cluster controller.",
+        },
+        "cbas_spill_used_bytes": {
+          unit: "bytes",
+          title: "Spill Files Size",
+          desc: "Bytes used by spill files from sorts, joins, groups and other operators that exceeded their memory. They share the disks holding the node's data.",
+        },
+
+        // blob storage
+        "cbas_cloud_cache_used_bytes": {
+          unit: "bytes",
+          title: "Cache Drives Used",
+          desc: "Bytes used on the drives holding the local disk cache of blob storage, by the cache and anything else on them, as of their last pressure check. Reported only where data is evicted from the cache.",
+        },
+        "cbas_cloud_cache_capacity_bytes": {
+          unit: "bytes",
+          title: "Local Cache Capacity",
+          desc: "Bytes the local disk cache of blob storage may use. Reported only where data is evicted from the cache.",
+        },
+        "cbas_remote_storage_request_p50": {
+          unit: "second",
+          title: "Blob Request Time (p50)",
+          desc: "Median seconds taken by a request to blob storage, over every operation. With all nodes selected, the node with the slowest median.",
+        },
+        "cbas_remote_storage_request_p95": {
+          unit: "second",
+          title: "Blob Request Time (p95)",
+          desc: "95th percentile of the seconds taken by a request to blob storage, over every operation. With all nodes selected, the node with the slowest requests.",
+        },
+        "cbas_remote_storage_request_errors_total": {
+          unit: "number/sec",
+          title: "Blob Request Errors",
+          desc: "Requests to blob storage per second that failed, for any reason: not found, access denied, throttled, timeout, connection, server or client error.",
+        },
+        "cbas_remote_storage_read_requests_throttled_total": {
+          unit: "number/sec",
+          title: "Blob Reads Throttled",
+          desc: "Read requests to blob storage per second that were throttled.",
+        },
+        "cbas_remote_storage_write_requests_throttled_total": {
+          unit: "number/sec",
+          title: "Blob Writes Throttled",
+          desc: "Write requests to blob storage per second that were throttled.",
+        },
+        "cbas_cloud_access_refresh_p95": {
+          unit: "second",
+          title: "Blob Access Check Time (p95)",
+          desc: "95th percentile of the seconds taken to verify write access to blob storage, which is checked again before it expires. With all nodes selected, the node with the slowest checks.",
+        },
+
+        // Kafka links
+        "cbas_stream_consumer_lag_records": {
+          unit: "number",
+          title: "Kafka Consumer Lag",
+          desc: "Number of records the consumers of Kafka links trail the end of their partitions by, as of their last poll, summed over the links and nodes.",
+        },
+        "cbas_stream_dead_letter_records_total": {
+          unit: "number/sec",
+          title: "Kafka Dead Letter Rate",
+          desc: "Records per second that Kafka links could not ingest: sent to a dead letter queue, failed to be sent to one, or dropped because the topic has none.",
         }
       }
     }
