@@ -74,6 +74,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     packStatsConfig: packStatsConfig,
     postStatsRange: postStatsRange,
     getCbasCollectionItems: getCbasCollectionItems,
+    getCbasLinkSeries: getCbasLinkSeries,
     createStatsPoller: createStatsPoller,
     mnAdminStatsPoller: createStatsPoller(rootScope),
     getChartStep: function (zoom) {
@@ -475,6 +476,20 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     }]).then(resp => mnStatisticsDescription.cbasCollectionItems(resp.data));
   }
 
+  //Series for the Analytics Link and Bucket pickers: every link, with its
+  //buckets, that reported ingestion over the dashboard's zoom. Connected covers
+  //DCP links, consumer lag streaming ones, and incoming records any link that
+  //has taken data in. mnStatisticsDescription.cbasLinkItems makes the options.
+  function getCbasLinkSeries(zoom) {
+    return postStatsRange([{
+      metric: [{label: "name", operator: "=~",
+                value: "cbas_link_connected|cbas_stream_consumer_lag_records|cbas_incoming_records_total"}],
+      nodesAggregation: "none",
+      start: Math.min(-900, 0 - rangeZoomToSec(zoom)),
+      step: Math.max(60, rangeZoomToStep(zoom))
+    }]).then(resp => resp.data);
+  }
+
   function getServiceNameFromDescriptionPath(descPath) {
     var splitted = descPath.split(".");
     return splitted[0].substring(1, splitted[0].length-1);
@@ -581,6 +596,9 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         if (config.collection_id) {
           cfg1.metric.collection_id = config.collection_id;
         }
+        //a group's link picker narrows the charts of that group only
+        Object.assign(cfg1.metric, mnStatisticsDescription.cbasLinkFilterLabels(
+          cfg1.metric.name, (config.items || {}).cbasLink, (config.items || {}).cbasBucket));
         if (config.node == "all" && !config.specificStat) {
           cfg1.nodesAggregation = statDesc.nodesAggregation;
         }
@@ -804,12 +822,12 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     };
   }
 
-  function cbasGroup(name, charts) {
-    return {
+  function cbasGroup(name, charts, extra) {
+    return Object.assign({
       name: name,
       enterprise: true,
       charts: charts.map(cbasChart)
-    };
+    }, extra);
   }
 
   //The focused default set; the chart builder offers the rest of the
@@ -830,14 +848,21 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
          "@cbas.cbas_client_requests_none",
          "@cbas.cbas_client_requests_other"]
       ]),
+      //the group header offers a Link picker, which narrows these charts
+      //and no others; Service Overview keeps the all-link totals of the
+      //first two
       cbasGroup("Ingestion", [
+        ["@cbas-.cbas_incoming_records_total"],
+        ["@cbas-.cbas_failed_to_parse_records_total"],
         ["@cbas.cbas_link_state_running", "@cbas.cbas_link_state_temporarily_failed"],
         ["@cbas.cbas_link_dcp_freshness_lag_seconds"],
         ["@cbas.cbas_link_dcp_freshness_collections_behind"],
         ["@cbas.cbas_dcp_seqno_lag"],
+        ["@cbas.cbas_stream_consumer_lag_records"],
+        ["@cbas.cbas_stream_dead_letter_records_total"],
         ["@cbas.cbas_ingestion_blocked_seconds_total"],
         ["@cbas.cbas_ingestion_reconnects_total"]
-      ]),
+      ], {cbasLinkPicker: true}),
       {
         //the group header offers a collection picker, because these are
         //@items stats; "All collections" is its default
@@ -884,10 +909,6 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas.cbas_remote_storage_read_requests_throttled_total",
          "@cbas.cbas_remote_storage_write_requests_throttled_total"],
         ["@cbas.cbas_cloud_access_refresh_p95"]
-      ]),
-      cbasGroup("Kafka Links", [
-        ["@cbas.cbas_stream_consumer_lag_records"],
-        ["@cbas.cbas_stream_dead_letter_records_total"]
       ])
     ];
   }

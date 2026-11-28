@@ -286,6 +286,46 @@
             </mn-select>
 
           </div>
+          <!-- narrows the charts of this group, and of no other, to one link;
+               of those, only the metrics with a link label: the others have
+               nothing to filter on and stay as they are -->
+          <div
+             ng-if="mnStatsGroupsCtl.getGroup().cbasLinkPicker && mnStatsGroupsCtl.cbasLinks"
+             ng-init="mnStatsGroupsCtl.items.cbasLink = mnStatsGroupsCtl.items.cbasLink || ''"
+             class="row flex-wrap margin-left-1 cbas-link-picker">
+
+            <strong class="margin-right-quarter">Link</strong>
+            <mn-select
+               ng-if="mnStatsGroupsCtl.cbasLinks.links.count"
+               class="inline max-width-3"
+               ng-model="mnStatsGroupsCtl.items.cbasLink"
+               values="mnStatsGroupsCtl.cbasLinks.links.values"
+               labels="mnStatsGroupsCtl.cbasLinks.links.labels"
+               mn-horizontal-align="'right'"
+               has-search="true">
+            </mn-select>
+            <span
+               ng-if="!mnStatsGroupsCtl.cbasLinks.links.count"
+               class="text-smaller grayblack-3 cbas-link-picker-none">
+              No link has reported ingestion.
+            </span>
+
+            <!-- optional: a remote link can ingest from several buckets, and
+                 a Kafka link has no bucket, so it offers none to pick -->
+            <strong
+               ng-if="mnStatsGroupsCtl.items.cbasLink && mnStatsGroupsCtl.cbasLinks.buckets.count"
+               class="margin-left-1 margin-right-quarter cbas-bucket-picker">Bucket</strong>
+            <mn-select
+               ng-if="mnStatsGroupsCtl.items.cbasLink && mnStatsGroupsCtl.cbasLinks.buckets.count"
+               class="inline max-width-3 cbas-bucket-picker-select"
+               ng-model="mnStatsGroupsCtl.items.cbasBucket"
+               values="mnStatsGroupsCtl.cbasLinks.buckets.values"
+               labels="mnStatsGroupsCtl.cbasLinks.buckets.labels"
+               mn-horizontal-align="'right'"
+               has-search="true">
+            </mn-select>
+
+          </div>
           <!-- unlike the selectors above, this one stays visible with nothing
                to pick, because the empty case needs explaining: per-collection
                metrics are opt-in and capped -->

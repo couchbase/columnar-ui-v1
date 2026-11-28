@@ -247,28 +247,42 @@ function cbasCollectionLabel(database, scope, collection) {
   return (database === "Default" ? "" : database + ".") + scope + "." + collection;
 }
 
+//Options for a picker read from stats/range series: one per distinct value
+//keyOf gives (undefined skips the series), sorted by label, after allLabel
+//with the value "". Shared by the collection and the link pickers, whose
+//options are both whatever the metrics report rather than a catalog.
+function cbasPickerOptions(series, keyOf, labelOf, allLabel) {
+  let seen = {};
+  let items = [];
+  (series || []).forEach(one => {
+    let m = one.metric || {};
+    let value = keyOf(m);
+    if (!value || seen[value]) {
+      return;
+    }
+    seen[value] = true;
+    items.push({value: value, label: labelOf(m)});
+  });
+  items.sort((a, b) => a.label < b.label ? -1 : (a.label > b.label ? 1 : 0));
+  return {
+    values: [""].concat(items.map(item => item.value)),
+    labels: [allLabel].concat(items.map(item => item.label)),
+    count: items.length
+  };
+}
+
 //Builds the collection picker's options from a stats/range answer to
 //mnStatisticsNewService.getCbasCollectionItems: [0] is the per-collection
 //series, [1] the count of collections the limit leaves out. Only collections
 //that report per-collection metrics have series, so these are exactly the
 //collections a chart can show.
 function cbasCollectionItems(results) {
-  let series = (results && results[0] && results[0].data) || [];
-  let seen = {};
-  let items = [];
-  series.forEach(one => {
-    let m = one.metric || {};
-    if (!m.database || !m.scope || !m.collection) {
-      return;
-    }
-    let value = encodeCbasCollectionItem(m.database, m.scope, m.collection);
-    if (seen[value]) {
-      return;
-    }
-    seen[value] = true;
-    items.push({value: value, label: cbasCollectionLabel(m.database, m.scope, m.collection)});
-  });
-  items.sort((a, b) => a.label < b.label ? -1 : (a.label > b.label ? 1 : 0));
+  let rv = cbasPickerOptions(
+    results && results[0] && results[0].data,
+    m => m.database && m.scope && m.collection ?
+      encodeCbasCollectionItem(m.database, m.scope, m.collection) : undefined,
+    m => cbasCollectionLabel(m.database, m.scope, m.collection),
+    "All collections");
 
   let excluded = 0;
   let excludedSeries = results && results[1] && results[1].data && results[1].data[0];
@@ -278,12 +292,84 @@ function cbasCollectionItems(results) {
       excluded = value;
     }
   });
+  rv.excluded = excluded;
+  return rv;
+}
 
+//The Analytics metrics labelled by link, from analytics/etc/metrics_metadata.json:
+//true where they also carry the bucket the link ingests from. A metric not
+//listed here has no link label, so a link filter must leave it alone: adding
+//link= to it would match no series and blank its chart.
+var cbasLinkLabelled = {
+  cbas_aws_cross_account_assume_role_failures_total: false,
+  cbas_collection_dcp_seqno_lag: true,
+  cbas_dcp_buffer_ack_bytes_total: true,
+  cbas_dcp_buffer_acks_total: true,
+  cbas_dcp_freshness_lag_seconds: true,
+  cbas_dcp_idle_seconds_total: true,
+  cbas_dcp_open_stream_rollbacks_total: true,
+  cbas_dcp_open_streams: true,
+  cbas_dcp_seqno_lag: true,
+  cbas_dcp_skipped_documents_total: true,
+  cbas_dcp_stream_merges_total: true,
+  cbas_dcp_stream_reopens_total: true,
+  cbas_dcp_stream_vbucket_migrations_total: true,
+  cbas_dcp_streams: true,
+  cbas_dcp_streams_pending_merge: true,
+  cbas_duplicated_incoming_records_total: true,
+  cbas_failed_to_parse_records_total: true,
+  cbas_incoming_bytes_total: true,
+  cbas_incoming_record_bytes_total: true,
+  cbas_incoming_records_compressed_total: true,
+  cbas_incoming_records_decompression_seconds_total: true,
+  cbas_incoming_records_flushed_dcp_state_bytes_total: true,
+  cbas_incoming_records_flushed_total: true,
+  cbas_incoming_records_frames_flushed_total: true,
+  cbas_incoming_records_parsing_seconds_total: true,
+  cbas_incoming_records_total: true,
+  cbas_ingestion_collection_items_ingested: true,
+  cbas_ingestion_collection_items_to_ingest: true,
+  cbas_ingestion_collection_records_total: true,
+  cbas_ingestion_reconnects_total: true,
+  cbas_ingestion_source_parse_failures_total: true,
+  cbas_link_connect_failed_total: false,
+  cbas_link_connected: true,
+  cbas_link_connected_timestamp_seconds: true,
+  cbas_link_dcp_freshness_collections_behind: false,
+  cbas_link_dcp_freshness_lag_seconds: false,
+  cbas_link_disconnect_failed_total: false,
+  cbas_link_invalid_credentials_total: false,
+  cbas_link_state: true,
+  cbas_parser_pooled_memory_bytes: true,
+  cbas_stream_consumer_lag_records: true,
+  cbas_stream_dead_letter_records_total: true,
+};
+
+//The labels the page's Link and Bucket pickers add to a stat, or none.
+//Bucket narrows only within a link and only on metrics that carry it; a
+//Kafka link has no bucket, so it offers none to pick.
+function cbasLinkFilterLabels(metricName, link, bucket) {
+  let hasBucket = cbasLinkLabelled[metricName];
+  if (!link || hasBucket === undefined) {
+    return {};
+  }
+  let rv = {link: link};
+  if (bucket && hasBucket) {
+    rv.bucket = bucket;
+  }
+  return rv;
+}
+
+//Builds the Link and Bucket pickers' options from a stats/range answer to
+//mnStatisticsNewService.getCbasLinkItems; the buckets are those the chosen
+//link reports, so with "All links" there are none to pick.
+function cbasLinkItems(results, link) {
+  let series = (results && results[0] && results[0].data) || [];
   return {
-    values: [""].concat(items.map(item => item.value)),
-    labels: ["All collections"].concat(items.map(item => item.label)),
-    count: items.length,
-    excluded: excluded
+    links: cbasPickerOptions(series, m => m.link, m => m.link, "All links"),
+    buckets: cbasPickerOptions(
+      link ? series.filter(one => one.metric && one.metric.link === link) : [],
+      m => m.bucket, m => m.bucket, "All buckets")
   };
 }
 
@@ -322,7 +408,10 @@ let service = {
   },
   encodeCbasCollectionItem: encodeCbasCollectionItem,
   decodeCbasCollectionItem: decodeCbasCollectionItem,
-  cbasCollectionItems: cbasCollectionItems
+  cbasCollectionItems: cbasCollectionItems,
+  cbasLinkItems: cbasLinkItems,
+  cbasLinkFilterLabels: cbasLinkFilterLabels,
+  cbasLinkLabelled: cbasLinkLabelled
 };
 
 service["7.2"] = {

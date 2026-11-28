@@ -20,6 +20,7 @@ import angular from "angular";
 import statsDesc from "/ui/app/mn_admin/mn_statistics_description.js";
 import mnStatisticsNewService from "/ui/app/mn_admin/mn_statistics_service.js";
 import chartTemplate from "/ui/app/mn_admin/mn_statistics_chart_directive.html";
+import statisticsTemplate from "/ui/app/mn_admin/mn_statistics.html";
 
 import {makeHttp} from "./stubs.js";
 import {ok, equal} from "./assert.js";
@@ -291,6 +292,179 @@ export default [
        'the ingested count names the target it counts up to');
   }],
 
+  // ------------------------------------------------------- link and bucket
+
+  ['the link picker lists each reporting link once, sorted, after "All links"', function () {
+    var result = statsDesc.cbasLinkItems([{data: [
+      series({name: "cbas_incoming_records_total", link: "zeta", bucket: "b1", nodes: ["n1"]}),
+      series({name: "cbas_incoming_records_total", link: "alpha", bucket: "b1", nodes: ["n1"]}),
+      series({name: "cbas_link_connected", link: "alpha", bucket: "b2", nodes: ["n2"]}),
+      series({name: "cbas_incoming_records_total", nodes: ["n1"]})
+    ]}], "");
+    equal(JSON.stringify(result.links.values), '["","alpha","zeta"]');
+    equal(result.links.labels[0], "All links");
+    equal(result.links.count, 2);
+    equal(result.buckets.count, 0, 'all links: no bucket to pick');
+  }],
+
+  ['the bucket picker offers only the chosen link\'s buckets', function () {
+    var result = statsDesc.cbasLinkItems([{data: [
+      series({name: "cbas_incoming_records_total", link: "remote", bucket: "orders", nodes: ["n1"]}),
+      series({name: "cbas_incoming_records_total", link: "remote", bucket: "beer", nodes: ["n2"]}),
+      series({name: "cbas_incoming_records_total", link: "other", bucket: "travel", nodes: ["n1"]})
+    ]}], "remote");
+    equal(JSON.stringify(result.buckets.values), '["","beer","orders"]');
+    equal(result.buckets.labels[0], "All buckets");
+  }],
+
+  ['a link that reports no bucket has nothing to pick, and is still a link', function () {
+    // a Kafka link has no bucket: its link-level series carry an empty one
+    var result = statsDesc.cbasLinkItems([{data: [
+      series({name: "cbas_stream_consumer_lag_records", link: "kafka", bucket: "", nodes: ["n1"]})
+    ]}], "kafka");
+    equal(result.links.count, 1);
+    equal(result.buckets.count, 0);
+  }],
+
+  ['no answer at all is an empty link picker, not an error', function () {
+    var result = statsDesc.cbasLinkItems(undefined, "x");
+    equal(result.links.count, 0);
+    equal(result.buckets.count, 0);
+  }],
+
+  ['the link picker asks for every metric that names an ingesting link', function () {
+    var env = makeEnv();
+    env.onHttp(function (config) {
+      if (config.url !== '/pools/default/stats/range/') {
+        return undefined;
+      }
+      return env.$q.resolve({data: [{data: [
+        series({link: "l1", bucket: "b1", nodes: ["n1"]})]}]});
+    });
+    var result;
+    env.service.getCbasLinkSeries("hour").then(function (series) {
+      result = statsDesc.cbasLinkItems(series, "l1");
+    });
+    env.digest();
+
+    var request = env.requests.filter(function (config) {
+      return config.url === '/pools/default/stats/range/';
+    }).pop();
+    ok(request, 'a stats/range request was sent');
+    var name = request.data[0].metric.filter(function (one) { return one.label === "name"; })[0];
+    equal(name.operator, "=~");
+    ["cbas_link_connected", "cbas_stream_consumer_lag_records",
+     "cbas_incoming_records_total"].forEach(function (metric) {
+       ok(new RegExp("^(" + name.value + ")$").test(metric), name.value + ' matches ' + metric);
+     });
+    equal(request.data[0].nodesAggregation, "none", 'per-node series keep their labels');
+    ok(request.data[0].start <= -3600, 'the list covers the whole zoom');
+    equal(result.links.count, 1);
+    equal(result.buckets.count, 1);
+  }],
+
+  ['a chosen link filters a link-labelled chart, and a bucket narrows it', function () {
+    var link = labelsOf(packLinked("@cbas-.cbas_incoming_records_total", "remote", ""));
+    equal(link.link, "remote");
+    equal(link.bucket, undefined, 'no bucket chosen: every bucket of the link');
+    var both = labelsOf(packLinked("@cbas-.cbas_incoming_records_total", "remote", "orders"));
+    equal(both.link, "remote");
+    equal(both.bucket, "orders");
+  }],
+
+  ['a link-only metric takes the link and ignores the bucket', function () {
+    var labels = labelsOf(packLinked("@cbas.cbas_link_dcp_freshness_lag_seconds", "remote", "orders"));
+    equal(labels.link, "remote");
+    equal(labels.bucket, undefined);
+  }],
+
+  ['a state of a link keeps its state label beside the link', function () {
+    var labels = labelsOf(packLinked("@cbas.cbas_link_state_running", "remote", ""));
+    equal(labels.name, "cbas_link_state");
+    equal(labels.state, "running");
+    equal(labels.link, "remote");
+  }],
+
+  ['a metric with no link label is left alone, or its chart would go blank', function () {
+    var labels = labelsOf(packLinked("@cbas.cbas_gc_time_seconds_total", "remote", "orders"));
+    equal(labels.link, undefined);
+    equal(labels.bucket, undefined);
+  }],
+
+  ['"All links" adds nothing, even with a stale bucket', function () {
+    var labels = labelsOf(packLinked("@cbas-.cbas_incoming_records_total", "", "orders"));
+    equal(labels.link, undefined);
+    equal(labels.bucket, undefined);
+  }],
+
+  ['a per-collection chart is narrowed by link as well as by collection', function () {
+    var labels = labelsOf(packLinked(RECORDS, "remote", "orders",
+                                     statsDesc.encodeCbasCollectionItem("Default", "s", "c")));
+    equal(labels.collection, "c");
+    equal(labels.link, "remote");
+    equal(labels.bucket, "orders");
+  }],
+
+  ['the link-labelled metrics include those the issue names', function () {
+    // the map is generated from analytics/etc/metrics_metadata.json; these
+    // pin its two kinds: with the bucket, and with the link alone
+    ["cbas_incoming_records_total", "cbas_incoming_bytes_total",
+     "cbas_failed_to_parse_records_total", "cbas_dcp_seqno_lag", "cbas_link_connected",
+     "cbas_stream_consumer_lag_records"].forEach(function (name) {
+       equal(statsDesc.cbasLinkLabelled[name], true, name);
+     });
+    ["cbas_link_dcp_freshness_lag_seconds", "cbas_link_connect_failed_total"].forEach(function (name) {
+      equal(statsDesc.cbasLinkLabelled[name], false, name);
+    });
+    equal(statsDesc.cbasLinkLabelled.cbas_heap_memory_used_bytes, undefined);
+  }],
+
+  ['the link picker sits in the header of the group it narrows', function () {
+    // the picker writes the group's items, which only that group's charts
+    // (and their detail view) are given; the page toolbar has no link picker
+    ok(/ng-if="mnStatsGroupsCtl\.getGroup\(\)\.cbasLinkPicker/.test(statisticsTemplate),
+       'shown for a group that asks for it');
+    ok(/ng-model="mnStatsGroupsCtl\.items\.cbasLink"/.test(statisticsTemplate) &&
+       /ng-model="mnStatsGroupsCtl\.items\.cbasBucket"/.test(statisticsTemplate),
+       'link and bucket are the group\'s items');
+    ok(!/statisticsNewCtl\.cbasLink/.test(statisticsTemplate), 'no page-wide link');
+  }],
+
+  ['only the Ingestion group offers the link picker', function () {
+    var groups = presetGroupRecords();
+    ok(groups["Ingestion"].cbasLinkPicker, 'Ingestion asks for it');
+    Object.keys(groups).forEach(function (name) {
+      if (name !== "Ingestion") {
+        ok(!groups[name].cbasLinkPicker, name + ' does not');
+      }
+    });
+  }],
+
+  ['a chart given no link is not narrowed, whatever another group picked', function () {
+    var labels = labelsOf(packLinked("@cbas-.cbas_incoming_records_total"));
+    equal(labels.link, undefined);
+    equal(labels.bucket, undefined);
+  }],
+
+  ['Ingestion holds the per-link charts, Kafka included, and Service Overview keeps the totals', function () {
+    var groups = presetGroups();
+    var stats = function (name) {
+      return groups[name].reduce(function (acc, chart) {
+        return acc.concat(Object.keys(chart.stats));
+      }, []);
+    };
+    ["@cbas-.cbas_incoming_records_total", "@cbas-.cbas_failed_to_parse_records_total",
+     "@cbas.cbas_stream_consumer_lag_records", "@cbas.cbas_stream_dead_letter_records_total",
+     "@cbas.cbas_ingestion_blocked_seconds_total"].forEach(function (path) {
+       ok(stats("Ingestion").indexOf(path) >= 0, 'Ingestion has ' + path);
+     });
+    ["@cbas-.cbas_incoming_records_total",
+     "@cbas-.cbas_failed_to_parse_records_total"].forEach(function (path) {
+       ok(stats("Service Overview").indexOf(path) >= 0, "Service Overview still has " + path);
+     });
+    equal(groups["Kafka Links"], undefined, 'no separate Kafka group');
+  }],
+
   // --------------------------------------------------------- MB-75717 groups
 
   ['every preset Analytics chart names a stat the description has', function () {
@@ -318,8 +492,7 @@ export default [
      "Requests", "Ingestion",
      "Collections", "Storage",
      "Memory and Admission",
-     "Blob Storage",
-     "Kafka Links"].forEach(function (name) {
+     "Blob Storage"].forEach(function (name) {
       ok(groups[name] && groups[name].length, name + ' is in the preset');
     });
     // the console is the product, so a group name need not repeat it
@@ -455,6 +628,17 @@ function describedAt(path) {
   return path.split(".").reduce(function (acc, key) {
     return acc && acc[key];
   }, statsDesc["7.6.4"].stats);
+}
+
+function packLinked(stat, link, bucket, item) {
+  var env = makeEnv();
+  return env.service.packStatsConfig({
+    node: "all",
+    zoom: "minute",
+    stats: {[stat]: true},
+    items: {cbas: item, cbasLink: link, cbasBucket: bucket},
+    specificStat: false
+  })[0];
 }
 
 function packOne(stat, node) {

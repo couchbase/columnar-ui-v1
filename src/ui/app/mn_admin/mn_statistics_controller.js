@@ -25,6 +25,7 @@ import mnPoolDefault from '../components/mn_pool_default.js';
 import mnStatisticsChart from "./mn_statistics_chart_directive.js";
 import mnStatisticsNewService from "./mn_statistics_service.js";
 import mnStatisticsDescriptionService from "./mn_statistics_description_service.js";
+import mnStatisticsDescription from "./mn_statistics_description.js";
 import mnUserRolesService from "./mn_user_roles_service.js";
 
 import mnStatisticsDetailedChartController from "./mn_statistics_detailed_chart_controller.js";
@@ -164,6 +165,22 @@ function mnStatisticsGroupsController($scope, $uibModal, $timeout,
   $scope.$watch("mnStatsGroupsCtl.items.fts", onItemChange);
   $scope.$watch("mnStatsGroupsCtl.items.kv", onItemChange);
   $scope.$watch("mnStatsGroupsCtl.items.cbas", onItemChange);
+  //a bucket belongs to one link, so a new link drops it
+  $scope.$watch("mnStatsGroupsCtl.items.cbasLink", function (link, previous) {
+    if (link !== previous) {
+      vm.items.cbasBucket = "";
+    }
+    updateCbasLinkOptions();
+    onItemChange();
+  });
+  $scope.$watch("mnStatsGroupsCtl.items.cbasBucket", onItemChange);
+  $scope.$watch("statisticsNewCtl.cbasLinkSeries", updateCbasLinkOptions);
+
+  function updateCbasLinkOptions() {
+    vm.cbasLinks = $scope.statisticsNewCtl.cbasLinkSeries &&
+      mnStatisticsDescription.cbasLinkItems($scope.statisticsNewCtl.cbasLinkSeries,
+                                            vm.items.cbasLink);
+  }
 
   function getGroup() {
     return $scope.statisticsNewCtl.groupsById &&
@@ -344,6 +361,15 @@ function mnStatisticsNewController($scope, mnStatisticsNewService, $state, $http
         .setInterval(30000)
         .subscribe("cbasItems", vm)
         .cycle();
+
+      if (mnPoolDefault.export.compat.atLeast764) {
+        new mnPoller($scope, function () {
+          return mnStatisticsNewService.getCbasLinkSeries(vm.zoom);
+        })
+          .setInterval(30000)
+          .subscribe("cbasLinkSeries", vm)
+          .cycle();
+      }
     }
 
     if ($scope.rbac.cluster.tasks.read) {
