@@ -30,6 +30,9 @@ const LAG = "@cbas-.@items.cbas_dcp_freshness_lag_seconds";
 const SEQNO_LAG = "@cbas-.@items.cbas_collection_dcp_seqno_lag";
 const INGESTED = "@cbas-.@items.cbas_ingestion_collection_items_ingested";
 const TO_INGEST = "@cbas-.@items.cbas_ingestion_collection_items_to_ingest";
+const COLLAPSES = "@cbas-.@items.cbas_collection_column_object_collapses_total";
+const COLUMNS = "@cbas-.@items.cbas_collection_column_columns";
+const SCHEMA_BYTES = "@cbas-.@items.cbas_collection_column_schema_bytes";
 
 var counter = 0;
 
@@ -269,7 +272,24 @@ export default [
     var group = presetGroups()["Collections"];
     ok(group, 'the preset has the collection group');
     equal(JSON.stringify(group.map(function (chart) { return Object.keys(chart.stats); })),
-          JSON.stringify([[RECORDS], [LAG], [SEQNO_LAG], [INGESTED, TO_INGEST]]));
+          JSON.stringify([[RECORDS], [LAG], [SEQNO_LAG], [INGESTED, TO_INGEST],
+                          [COLLAPSES], [COLUMNS], [SCHEMA_BYTES]]));
+  }],
+
+  ['column collapses of a collection are a rate, and its schema the largest anywhere', function () {
+    var item = statsDesc.encodeCbasCollectionItem("Default", "s", "c");
+    var collapses = packFor(COLLAPSES, item, "travel-sample")[0];
+    equal(labelsOf(collapses).bucket, undefined);
+    equal(labelsOf(collapses).collection, "c");
+    // summed over its triggers and partitions
+    equal(JSON.stringify(collapses.applyFunctions), '["irate","sum"]');
+    // a schema is as large as its largest partition; summing would add them
+    [COLUMNS, SCHEMA_BYTES].forEach(function (stat) {
+      var cfg = packFor(stat, item, "travel-sample")[0];
+      equal(labelsOf(cfg).bucket, undefined, stat);
+      equal(JSON.stringify(cfg.applyFunctions), '["max"]', stat);
+      equal(cfg.nodesAggregation, "max", stat);
+    });
   }],
 
   ['the new per-collection stats are summed and never filter the source bucket', function () {
@@ -600,6 +620,47 @@ export default [
     })[0];
     equal(dotnet.value, "dotnet");
     equal(dotnet.operator, undefined, 'a single family is an exact match');
+  }],
+
+  ['column storage is charted under Storage and Requests', function () {
+    var groups = presetGroups();
+    var charted = function (name) {
+      return groups[name].reduce(function (acc, chart) {
+        return acc.concat(Object.keys(chart.stats));
+      }, []);
+    };
+    ["@cbas.cbas_column_collapses_rate", "@cbas.cbas_column_keys_promoted_total",
+     "@cbas.cbas_column_columns_max", "@cbas.cbas_column_schema_max_bytes",
+     "@cbas.cbas_column_transform_seconds_total"].forEach(function (stat) {
+      ok(charted("Storage").indexOf(stat) >= 0, stat + ' is in Storage');
+    });
+    ["@cbas.cbas_column_mega_leaf_nodes_skipped_min_max",
+     "@cbas.cbas_column_pages_skipped"].forEach(function (stat) {
+      ok(charted("Requests").indexOf(stat) >= 0, stat + ' is in Requests');
+    });
+  }],
+
+  ['each collapse trigger and scan result is one label value, as a rate', function () {
+    [["@cbas.cbas_column_collapses_wide_window", "cbas_column_object_collapses_total",
+      "trigger", "wide_window"],
+     ["@cbas.cbas_column_collapses_growing_children", "cbas_column_object_collapses_total",
+      "trigger", "growing_children"],
+     ["@cbas.cbas_column_mega_leaf_nodes_skipped_value_filter",
+      "cbas_column_query_mega_leaf_nodes_total", "result", "skipped_value_filter"],
+     ["@cbas.cbas_column_pages_read", "cbas_column_query_pages_total", "result", "read"]
+    ].forEach(function (c) {
+      var cfg = packOne(c[0]);
+      equal(labelsOf(cfg).name, c[1], c[0]);
+      equal(labelsOf(cfg)[c[2]], c[3], c[0]);
+      equal(JSON.stringify(cfg.applyFunctions), '["irate","sum"]', c[0]);
+    });
+  }],
+
+  ['schema size is the most on any node, not the sum', function () {
+    ["@cbas.cbas_column_columns_max", "@cbas.cbas_column_collapsed_objects_max",
+     "@cbas.cbas_column_schema_max_bytes"].forEach(function (stat) {
+      equal(packOne(stat).nodesAggregation, "max", stat);
+    });
   }],
 
   ['per-node views of a link are maxed, not summed', function () {

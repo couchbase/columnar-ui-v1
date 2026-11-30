@@ -302,6 +302,12 @@ function cbasCollectionItems(results) {
 //link= to it would match no series and blank its chart.
 var cbasLinkLabelled = {
   cbas_aws_cross_account_assume_role_failures_total: false,
+  cbas_collection_column_collapsed_objects: true,
+  cbas_collection_column_columns: true,
+  cbas_collection_column_keys_promoted_total: true,
+  cbas_collection_column_object_collapses_total: true,
+  cbas_collection_column_promotion_stopped_total: true,
+  cbas_collection_column_schema_bytes: true,
   cbas_collection_dcp_seqno_lag: true,
   cbas_dcp_buffer_ack_bytes_total: true,
   cbas_dcp_buffer_acks_total: true,
@@ -501,6 +507,12 @@ function getStatAdditionalConfig(statName) {
   case "@cbas-.@items.cbas_ingestion_collection_items_ingested":
   case "@cbas-.@items.cbas_ingestion_collection_items_to_ingest":
     return {applyFunctions: ["sum"], bucket: null};
+  case "@cbas-.@items.cbas_collection_column_object_collapses_total":
+    return {applyFunctions: ["irate", "sum"], bucket: null};
+  //the largest schema of any of the collection's partitions, on any node
+  case "@cbas-.@items.cbas_collection_column_columns":
+  case "@cbas-.@items.cbas_collection_column_schema_bytes":
+    return {applyFunctions: ["max"], nodesAggregation: "max", bucket: null};
 
   //Analytics service stats. Each must come down to one series per node, so
   //labelled metrics are summed (or maxed) over their labels. Histograms are
@@ -588,7 +600,46 @@ function getStatAdditionalConfig(statName) {
   case "@cbas.cbas_link_dcp_freshness_collections_behind":
     return {applyFunctions: ["sum"], nodesAggregation: "max"};
   case "@cbas.cbas_lsm_disk_components_max":
+  case "@cbas.cbas_column_columns_max":
+  case "@cbas.cbas_column_collapsed_objects_max":
+  case "@cbas.cbas_column_schema_max_bytes":
     return {nodesAggregation: "max"};
+
+  //column storage: one stat per label value, so a chart can set them side by
+  //side; each is summed over the partitions' series into one rate per node
+  case "@cbas.cbas_column_collapses_rate":
+    return {metric: {name: "cbas_column_object_collapses_total", trigger: "rate"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_collapses_wide_window":
+    return {metric: {name: "cbas_column_object_collapses_total", trigger: "wide_window"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_collapses_sparsity":
+    return {metric: {name: "cbas_column_object_collapses_total", trigger: "sparsity"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_collapses_growing_children":
+    return {metric: {name: "cbas_column_object_collapses_total", trigger: "growing_children"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_mega_leaf_nodes_read":
+    return {metric: {name: "cbas_column_query_mega_leaf_nodes_total", result: "read"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_mega_leaf_nodes_skipped_min_max":
+    return {metric: {name: "cbas_column_query_mega_leaf_nodes_total", result: "skipped_min_max"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_mega_leaf_nodes_skipped_value_filter":
+    return {metric: {name: "cbas_column_query_mega_leaf_nodes_total", result: "skipped_value_filter"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_pages_read":
+    return {metric: {name: "cbas_column_query_pages_total", result: "read"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_pages_skipped":
+    return {metric: {name: "cbas_column_query_pages_total", result: "skipped"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_keys_promoted_total":
+  case "@cbas.cbas_column_promotion_stopped_total":
+    return {applyFunctions: ["irate"]};
+  case "@cbas.cbas_column_transform_seconds_total":
+  case "@cbas.cbas_column_transform_rows_total":
+    return {applyFunctions: ["irate", "sum"]};
 
   case "@kv-.kv_ep_active_ahead_exceptions":
     return {metric: {name: "kv_ep_ahead_exceptions", state:"active"}, applyFunctions: ["irate"]};
@@ -1460,6 +1511,21 @@ function get764CompatDesc() {
             unit: "number",
             title: "Collection Source Items",
             desc: "Item count of the collection's KV source, fixed when its ingestion started: the target Collection Items Ingested counts up to, not a backlog. Not reported while the item count is unknown. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_column_object_collapses_total": {
+            unit: "number/sec",
+            title: "Collection Object Collapses",
+            desc: "Object fields per second in the collection's schema that flushes collapsed into a map, because their field names behave like keys (IDs, hashes, dates) rather than a fixed set. Counted per index partition. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_column_columns": {
+            unit: "number",
+            title: "Collection Columns",
+            desc: "Most columns in the schema of any one of the collection's index partitions. A schema keeps every column it has ever had, so steady growth means new field names are still getting columns of their own. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_column_schema_bytes": {
+            unit: "bytes",
+            title: "Collection Schema Size",
+            desc: "Largest schema, before compression, that any one of the collection's index partitions writes into every disk component. Only collections selected by the ingestionCollectionMetrics setting report it.",
           }
         }
       },
@@ -1640,6 +1706,88 @@ function get764CompatDesc() {
           unit: "number/sec",
           title: "Failed Merges",
           desc: "LSM merge operations per second that failed.",
+        },
+
+        // column storage
+        "cbas_column_collapses_rate": {
+          unit: "number/sec",
+          title: "Collapses: Steady New Names",
+          desc: "Object fields per second that flushes collapsed into a map because new field names kept arriving, window after window of documents. A collapsed object stores its fields as map entries instead of a column each. Counted per index partition.",
+        },
+        "cbas_column_collapses_wide_window": {
+          unit: "number/sec",
+          title: "Collapses: Wide Document",
+          desc: "Object fields per second that flushes collapsed into a map because a single window of documents, typically one very wide document, brought as many new field names as a whole run of fast windows. A collapsed object stores its fields as map entries instead of a column each. Counted per index partition.",
+        },
+        "cbas_column_collapses_sparsity": {
+          unit: "number/sec",
+          title: "Collapses: Sparse Fields",
+          desc: "Object fields per second that flushes collapsed into a map because most of the object's fields were absent from a flush and kept arriving fresh. A collapsed object stores its fields as map entries instead of a column each. Counted per index partition.",
+        },
+        "cbas_column_collapses_growing_children": {
+          unit: "number/sec",
+          title: "Collapses: Growing Children",
+          desc: "Object fields per second that flushes collapsed into a map because the object's number of child fields kept growing. A collapsed object stores its fields as map entries instead of a column each. Counted per index partition.",
+        },
+        "cbas_column_keys_promoted_total": {
+          unit: "number/sec",
+          title: "Keys Promoted",
+          desc: "Keys per second that flushes promoted out of a collapsed object's map into a column of their own, because the key turned up in most documents. Counted per index partition.",
+        },
+        "cbas_column_promotion_stopped_total": {
+          unit: "number/sec",
+          title: "Promotion Stopped",
+          desc: "Collapsed objects per second that stopped promoting keys because keys they had promoted went cold, showing that their keys rotate (a date per day, for example). Counted per index partition, and again after a restart.",
+        },
+        "cbas_column_columns_max": {
+          unit: "number",
+          title: "Most Columns in a Partition",
+          desc: "Most columns in the schema of any one open index partition. A schema keeps every column it has ever had, and each costs memory in every flush and merge. With all nodes selected, the node with the most.",
+        },
+        "cbas_column_collapsed_objects_max": {
+          unit: "number",
+          title: "Most Collapsed Objects in a Partition",
+          desc: "Most collapsed object fields in the schema of any one open index partition. Above 0 once a collection on the node has field names used as keys. With all nodes selected, the node with the most.",
+        },
+        "cbas_column_schema_max_bytes": {
+          unit: "bytes",
+          title: "Largest Schema",
+          desc: "Largest schema, before compression, that any one open index partition writes into every disk component. It grows with the field names a collection has seen. With all nodes selected, the node with the largest.",
+        },
+        "cbas_column_transform_seconds_total": {
+          unit: "second/sec",
+          title: "Column Encoding Time",
+          desc: "Seconds per second that flushes, merges and loads spent turning rows into columns: shredding each row and encoding its columns into pages. Writing pages out is not included, so this is the CPU cost of column storage.",
+        },
+        "cbas_column_transform_rows_total": {
+          unit: "number/sec",
+          title: "Rows Encoded",
+          desc: "Rows per second that flushes, merges and loads turned into columns. A row merged several times counts each time.",
+        },
+        "cbas_column_mega_leaf_nodes_read": {
+          unit: "number/sec",
+          title: "Leaf Nodes Read",
+          desc: "Mega-leaf nodes of column-stored indexes per second that queries reached and read.",
+        },
+        "cbas_column_mega_leaf_nodes_skipped_min_max": {
+          unit: "number/sec",
+          title: "Leaf Nodes Skipped: Min/Max",
+          desc: "Mega-leaf nodes of column-stored indexes per second that queries skipped without fetching a column, because the min/max values in the node's page zero ruled out the filter.",
+        },
+        "cbas_column_mega_leaf_nodes_skipped_value_filter": {
+          unit: "number/sec",
+          title: "Leaf Nodes Skipped: Value Filter",
+          desc: "Mega-leaf nodes of column-stored indexes per second that queries skipped after reading the columns their filter uses and finding no matching value.",
+        },
+        "cbas_column_pages_read": {
+          unit: "number/sec",
+          title: "Column Pages Read",
+          desc: "Pages per second that queries read from the mega-leaf nodes they did not skip: page zero and the pages of the columns the query projected or filtered on.",
+        },
+        "cbas_column_pages_skipped": {
+          unit: "number/sec",
+          title: "Column Pages Skipped",
+          desc: "Pages per second that queries did not read because they hold only columns the query did not need. The skipped share is what column projection saves.",
         },
 
         // memory and admission

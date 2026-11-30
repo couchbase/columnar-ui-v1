@@ -846,7 +846,13 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
          "@cbas.cbas_client_requests_go",
          "@cbas.cbas_client_requests_python",
          "@cbas.cbas_client_requests_none",
-         "@cbas.cbas_client_requests_other"]
+         "@cbas.cbas_client_requests_other"],
+        //what column storage saved the queries: nodes skipped by a filter,
+        //and pages a projection did not need
+        ["@cbas.cbas_column_mega_leaf_nodes_read",
+         "@cbas.cbas_column_mega_leaf_nodes_skipped_min_max",
+         "@cbas.cbas_column_mega_leaf_nodes_skipped_value_filter"],
+        ["@cbas.cbas_column_pages_read", "@cbas.cbas_column_pages_skipped"]
       ]),
       //the group header offers a Link picker, which narrows these charts
       //and no others; Service Overview keeps the all-link totals of the
@@ -886,13 +892,37 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
                   "@cbas-.@items.cbas_ingestion_collection_items_to_ingest": true},
           size: "small",
           specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_collection_column_object_collapses_total": true},
+          size: "small",
+          specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_collection_column_columns": true},
+          size: "small",
+          specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_collection_column_schema_bytes": true},
+          size: "small",
+          specificStat: false
         }]
       },
       cbasGroup("Storage", [
         ["@cbas.cbas_lsm_disk_components", "@cbas.cbas_lsm_disk_components_max"],
         ["@cbas.cbas_lsm_merge_backlog_components"],
         ["@cbas.cbas_flush_p95", "@cbas.cbas_merge_p95"],
-        ["@cbas.cbas_failed_flush_ops_total", "@cbas.cbas_failed_merge_ops_total"]
+        ["@cbas.cbas_failed_flush_ops_total", "@cbas.cbas_failed_merge_ops_total"],
+        //schemas whose field names behave like keys: what collapsed, and
+        //what came back out as columns
+        ["@cbas.cbas_column_collapses_rate",
+         "@cbas.cbas_column_collapses_wide_window",
+         "@cbas.cbas_column_collapses_sparsity",
+         "@cbas.cbas_column_collapses_growing_children"],
+        ["@cbas.cbas_column_keys_promoted_total",
+         "@cbas.cbas_column_promotion_stopped_total"],
+        ["@cbas.cbas_column_columns_max"],
+        ["@cbas.cbas_column_schema_max_bytes"],
+        ["@cbas.cbas_column_transform_seconds_total"],
+        ["@cbas.cbas_column_transform_rows_total"]
       ]),
       cbasGroup("Memory and Admission", [
         ["@cbas.cbas_heap_memory_used_bytes", "@cbas.cbas_heap_memory_max_bytes"],
