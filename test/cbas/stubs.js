@@ -30,8 +30,8 @@ export function makeHttp($q, state) {
     return answer === undefined ? $q.resolve({data: []}) : answer;
   }
   ['get', 'post', 'put', 'delete', 'head', 'patch'].forEach(function (method) {
-    http[method] = function (url, data) {
-      return http({method: method.toUpperCase(), url: url, data: data});
+    http[method] = function (url, data, config) {
+      return http(Object.assign({}, config, {method: method.toUpperCase(), url: url, data: data}));
     };
   });
   return http;

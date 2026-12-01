@@ -15,6 +15,7 @@ licenses/APL2.txt.
 
 import {makeEnv} from "./env.js";
 import {ok, equal, contains, omits} from "./assert.js";
+import {type} from "./dom.js";
 
 const REGIONS = ["us-east-1", "us-east-2", "eu-west-1"];
 
@@ -31,6 +32,38 @@ function linkDialog(type) {
   env.controller.createNewLink();
   env.scope = env.modal.scope();
   env.scope.options.link_type = type;
+  env.digest();
+  return env;
+}
+
+const ENDPOINT = "https://api.example.com/v1";
+const PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+// What the server answers in place of an HTTP link's headers: one string for
+// the lot, names included.
+const REDACTED = "<redacted sensitive entry>";
+
+// The request a link dialog's Save sends. Its PUT replaces the whole link, so
+// anything missing from it is removed from the server.
+function saveLink(env) {
+  let sent = null;
+  env.onHttp(function (config) {
+    if (config.url.indexOf("/_p/cbas/api/v1/link/") === 0) {
+      sent = config;
+    }
+    return undefined;
+  });
+  env.scope.submitLink();
+  env.digest();
+  ok(sent, 'no link request was sent');
+  return sent;
+}
+
+// The edit dialog for an HTTP link that the server describes as `stored`.
+function editHttpLink(stored) {
+  const env = makeEnv();
+  env.cwQueryService.links = [Object.assign({name: "api", scope: "Default", type: "http"}, stored)];
+  env.controller.editLink({DVName: "Default", LinkName: "api"});
+  env.scope = env.modal.scope();
   env.digest();
   return env;
 }
@@ -397,6 +430,83 @@ export default [
       env.cwQueryService.convertAPIdataToDialogScope({type: type}, env.scope.options);
       equal(env.scope.options[link].disable_ssl_verify, false, type + ' omitted');
     }
+  }],
+
+  ['an HTTP link sends its endpoint, its headers as a JSON string, and its certificate', function () {
+    const env = linkDialog("http");
+    env.scope.options.link_name = "api";
+    env.scope.options.http_link.endpoint = ENDPOINT;
+    // a colon in the value is part of the value
+    env.scope.options.http_link.headers = "X-Api-Key: abc\n\nX-Origin:  https://app.example.com ";
+    env.scope.options.http_link.certificate = PEM;
+    const sent = saveLink(env);
+    equal(sent.method, "POST");
+    equal(sent.data.endpoint, ENDPOINT);
+    equal(sent.data.headers,
+          JSON.stringify({"X-Api-Key": "abc", "X-Origin": "https://app.example.com"}),
+          'a form sends an object as headers[name]=value, which the server drops');
+    equal(sent.data.certificate, PEM);
+  }],
+
+  ['an HTTP link leaves out the fields left empty', function () {
+    const env = linkDialog("http");
+    env.scope.options.link_name = "api";
+    env.scope.options.http_link.headers = "\n  \n";
+    const sent = saveLink(env).data;
+    ["endpoint", "headers", "certificate"].forEach(function (field) {
+      ok(!(field in sent), field + ' was sent as ' + JSON.stringify(sent[field]));
+    });
+  }],
+
+  ['editing an HTTP link keeps its endpoint and certificate, and flags its hidden headers', function () {
+    const env = editHttpLink({endpoint: ENDPOINT, certificate: PEM, headers: REDACTED});
+    const http = env.scope.options.http_link;
+    equal(http.endpoint, ENDPOINT);
+    equal(http.certificate, PEM);
+    equal(http.headers, "", 'the redaction marker is not a header to offer back');
+    equal(http.has_hidden_headers, true);
+
+    const sent = saveLink(env);
+    equal(sent.method, "PUT");
+    equal(sent.data.endpoint, ENDPOINT, 'an edit that drops the endpoint removes it');
+    equal(sent.data.certificate, PEM, 'and the same for the certificate');
+    omits(JSON.stringify(sent.data), "redacted");
+
+    equal(editHttpLink({endpoint: ENDPOINT}).scope.options.http_link.has_hidden_headers, false,
+          'a link without headers');
+  }],
+
+  ['the hidden-headers note shows only for a link whose headers were hidden', function () {
+    const hidden = editHttpLink({endpoint: ENDPOINT, certificate: PEM, headers: REDACTED}).render();
+    ok(hidden.querySelector('#http_hidden_headers'), 'a link with headers');
+    equal(hidden.querySelector('#http_endpoint').value, ENDPOINT, 'the endpoint is prefilled');
+    equal(hidden.querySelector('#http_certificate').value, PEM, 'and the certificate');
+
+    equal(editHttpLink({endpoint: ENDPOINT}).render().querySelector('#http_hidden_headers'), null,
+          'a link without headers');
+    equal(linkDialog("http").render().querySelector('#http_hidden_headers'), null, 'a new link');
+  }],
+
+  ['a header line without a colon keeps the link from being saved', function () {
+    const env = linkDialog("http");
+    env.scope.options.link_name = "api";
+    env.digest();
+    const root = env.render();
+    const headers = root.querySelector('#http_headers');
+    const save = root.querySelector('button[type=submit]');
+    const message = Array.from(root.querySelectorAll('.error-form'))
+      .filter(el => el.textContent.indexOf('one header per line') >= 0)[0];
+    ok(headers && save && message, 'the headers field, its message and Save');
+
+    type(headers, "X-Api-Key: abc\n\nAccept: application/json");
+    env.digest();
+    equal(save.disabled, false, 'Name: value lines, with a blank one between');
+    ok(message.classList.contains('ng-hide'), 'and no complaint');
+
+    type(headers, "X-Api-Key: abc\nAccept application/json");
+    env.digest();
+    equal(save.disabled, true, 'a line with no colon');
+    ok(!message.classList.contains('ng-hide'), 'says why');
   }],
 
   // ------------------------------------------------------- ingestion status

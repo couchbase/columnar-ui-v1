@@ -162,6 +162,34 @@ export default [
     ok(failed, 'CREATE COLLECTION with no ON silently means CREATE on collections');
   }],
 
+  ['CREATE FUNCTION is offered on a link, and granted with its ON', function () {
+    // The privilege an external function's link needs. Like CREATE COLLECTION,
+    // the grammar reads it as one only before an ON.
+    const env = page();
+    const scope = grantDialogForUser(env, "jo", "LINK");
+    const checkbox = env.render().querySelector('#rbac_privilege_CREATE_FUNCTION');
+    ok(checkbox, 'a link offers CREATE FUNCTION');
+    checkbox.click();
+    scope.options.targetKind = "NAME";
+    scope.options.target.name = "api";
+    env.digest();
+
+    equal(scope.statement(), "GRANT CREATE FUNCTION ON LINK `api` TO USER `jo`");
+    env.modal.ok();
+    equal(env.lastStatement(), scope.statement(), 'and sends it unchanged');
+
+    let failed = false;
+    try {
+      buildGrant({
+        privileges: ["CREATE FUNCTION"], objectType: "LINK", ddl: true,
+        targetKind: "ANY", target: {}, grantees: [ROLE("analyst")]
+      });
+    } catch (error) {
+      failed = true;
+    }
+    ok(failed, 'CREATE FUNCTION with no ON is a different grant');
+  }],
+
   ['an index privilege names the collections it covers', function () {
     // INDEX is the one type whose DDL form still carries an ON, so a statement
     // built like the other DDL types would not parse.

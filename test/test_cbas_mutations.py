@@ -400,6 +400,104 @@ MUTATIONS = [
      """        shadow.itemsRemaining = null;
         shadow.remaining = cwQueryService.datasetDisconnectedState;""",
      """        shadow.remaining = cwQueryService.datasetDisconnectedState;"""),
+
+    # HTTP links. The server's PUT replaces the whole link, so a field the
+    # request leaves out is not left alone but removed.
+    ('an HTTP link never sends its endpoint',
+     'cw_query_service.js',
+     """    if (scope.http_link.endpoint) {
+      formData.endpoint = scope.http_link.endpoint;
+    }""",
+     ''),
+
+    ('HTTP headers are sent as an object, which a form sends as headers[name]=value',
+     'cw_query_service.js',
+     """      formData.headers = JSON.stringify(headers);""",
+     """      formData.headers = headers;"""),
+
+    ('editing an HTTP link never says its headers were hidden',
+     'cw_query_service.js',
+     """    scope.http_link.has_hidden_headers = !!apiData.headers;""",
+     """    scope.http_link.has_hidden_headers = false;"""),
+
+    ('the hidden-headers note is guarded by a flag nothing sets',
+     'cw_cbas_link_dialog.html',
+     """ng-if="options.http_link.has_hidden_headers\"""",
+     """ng-if="options.http_link.hasHiddenHeaders\""""),
+
+    ('CREATE FUNCTION is not offered on a link',
+     'cw_rbac_service.js',
+     """PRIVILEGES.CREATE_CATALOG, PRIVILEGES.CREATE_FUNCTION,""",
+     """PRIVILEGES.CREATE_CATALOG,"""),
+
+    ('CREATE FUNCTION can be written with no ON, which grants something else',
+     'cw_rbac_service.js',
+     """var TWO_WORD_PRIVILEGES = [PRIVILEGES.CREATE_COLLECTION, PRIVILEGES.CREATE_CATALOG,
+                           PRIVILEGES.CREATE_FUNCTION];""",
+     """var TWO_WORD_PRIVILEGES = [PRIVILEGES.CREATE_COLLECTION, PRIVILEGES.CREATE_CATALOG];"""),
+
+    # The External Functions settings. The service stores what it is sent, and
+    # each of these is accepted and stored wrong.
+    ('the allowed hosts go back as the text typed, not a list',
+     'cw_settings_controller.js',
+     """      body[ALLOWED_HOSTS] = String(body[ALLOWED_HOSTS]).split(/[\\s,]+/).filter(Boolean);""",
+     ''),
+
+    ('the settings go as a form, which keeps only the first allowed host',
+     'cw_settings_controller.js',
+     """changes(), {mnHttp: {isNotForm: true}})""",
+     """changes())"""),
+
+    ('every option is saved, pinning today\'s defaults',
+     'cw_settings_controller.js',
+     """      if (functionsCtl.values[setting.name] !== loaded[setting.name]) {""",
+     """      if (true) {"""),
+
+    ('the proxy is offered again, though the config API owns it',
+     'cw_settings_controller.js',
+     """  {name: "externalFunctionHttpTimeout", type: "number",""",
+     """  {name: "externalFunctionProxy", type: "text", label: "Proxy"},
+  {name: "externalFunctionHttpTimeout", type: "number","""),
+
+    ('the settings no longer say what they do',
+     'cbas_settings.html',
+     """uib-tooltip="{{setting.help}}" tooltip-placement="auto right">""",
+     """tooltip-placement="auto right">"""),
+
+    ('the settings tab leaves its tooltips to whichever page loaded them first',
+     'cbas_settings.js',
+     """angular.module("cwCbasSettings", [uiRouter, uiBootstrap])""",
+     """angular.module("cwCbasSettings", [uiRouter])"""),
+
+    ('external functions switched off are never warned about',
+     'cw_settings_controller.js',
+     """return functionsCtl.values !== null && !loaded[ENABLED];""",
+     """return false;"""),
+
+    ('the disabled warning follows the unsaved box, not what is stored',
+     'cw_settings_controller.js',
+     """return functionsCtl.values !== null && !loaded[ENABLED];""",
+     """return functionsCtl.values !== null && !functionsCtl.values[ENABLED];"""),
+
+    ('the disabled warning names a method the controller does not have',
+     'cbas_settings.html',
+     """ng-if="functionsCtl.isDisabled()\"""",
+     """ng-if="functionsCtl.disabled()\""""),
+
+    ('a size typed back unchanged is saved, pinning today\'s default',
+     'cw_settings_controller.js',
+     """loaded[setting.name] = setting.type === "size" && value != null ? String(value) : value;""",
+     """loaded[setting.name] = value;"""),
+
+    ('the loopback box writes an option the service does not have',
+     'cw_settings_controller.js',
+     """{name: "externalFunctionAllowLoopback", type: "checkbox",""",
+     """{name: "externalFunctionAllowLoopbacks", type: "checkbox","""),
+
+    ('a save leaves the page showing what was typed, not what was stored',
+     'cw_settings_controller.js',
+     """{mnHttp: {isNotForm: true}}).then(load, fail);""",
+     """{mnHttp: {isNotForm: true}}).then(null, fail);"""),
 ]
 
 
