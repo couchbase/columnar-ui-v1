@@ -401,6 +401,33 @@ MUTATIONS = [
         shadow.remaining = cwQueryService.datasetDisconnectedState;""",
      """        shadow.remaining = cwQueryService.datasetDisconnectedState;"""),
 
+    # MB-75612: each poll asks for only part of the ingestion status, and must
+    # not take what it left out for collections that stopped ingesting.
+    ('worst=N is taken to speak for every collection, so the rest look disconnected',
+     'cw_query_service.js',
+     """      return collectionsStats.hasOwnProperty(shadow.datasetFullyQualifiedName);""",
+     """      return true;"""),
+
+    ('a filtered poll is taken to speak for every collection',
+     'cw_query_service.js',
+     """    return !view.filter || statusFilters.every(function (filter) {""",
+     """    return true || statusFilters.every(function (filter) {"""),
+
+    ('an opened collection is asked for by its source collection, not its own name',
+     'cw_query_service.js',
+     """["collection", "id"]""",
+     """["collection", "collectionName"]"""),
+
+    ('opened collections are never asked for by name',
+     'cw_query_service.js',
+     """        params[filter[0]] = value;""",
+     ''),
+
+    ('the furthest-behind list is ordered by name, not by how far behind',
+     'cw_query_service.js',
+     """        return b.freshnessLag - a.freshnessLag || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);""",
+     """        return (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);"""),
+
     # HTTP links. The server's PUT replaces the whole link, so a field the
     # request leaves out is not left alone but removed.
     ('an HTTP link never sends its endpoint',

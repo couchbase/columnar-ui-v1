@@ -44,6 +44,8 @@ export function makeEnv() {
 
   var env = {
     $q: $q,
+    $rootScope: $rootScope,
+    validateCbasService: injector.get('validateCbasService'),
     cwQueryService: cwQueryService,
     cwConstantsService: injector.get('cwConstantsService'),
     modal: modal,

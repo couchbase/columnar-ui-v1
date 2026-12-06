@@ -114,6 +114,58 @@ function icebergDialog(options) {
   return env;
 }
 
+
+// A workbench that may read the ingestion status, polled by hand on a clock the
+// test moves, recording the query parameters of each status request it sends.
+// The answer for each request comes from respond(params), or an empty status.
+function statusEnv(respond) {
+  const env = makeEnv();
+  env.validateCbasService.canAccessStats = function () { return true; };
+  // the workbench's default, whatever an earlier case left in local storage
+  env.cwQueryService.options.furthest_behind = 5;
+  env.now = 1000000;
+  env.requests = [];
+  env.onHttp(function (config) {
+    if (config.url.indexOf("/status/ingestion") < 0) {
+      return undefined;
+    }
+    env.requests.push(Object.assign({}, config.params));
+    return env.$q.resolve({data: respond ? respond(config.params || {}) : {links: []}});
+  });
+  env.poll = function (advance) {
+    env.now += advance === undefined ? 5000 : advance;
+    const realNow = Date.now;
+    Date.now = function () { return env.now; };
+    try {
+      env.$rootScope.$broadcast("pollAnalyticsShadowingStats");
+      env.digest();
+    } finally {
+      Date.now = realNow;
+    }
+    return env.requests.length ? env.requests[env.requests.length - 1] : null;
+  };
+  return env;
+}
+
+// a collection as the workbench's keyspace query returns it: the name is in id, and
+// collectionName is the source collection it ingests from, deliberately different here
+function collection(db, dv, name, link) {
+  return {DatabaseName: db, DataverseName: dv, id: name, collectionName: 'kv_' + name,
+          LinkName: link || 'Local', datasetFullyQualifiedName: dv + '.' + name, isDataset: true};
+}
+
+// one link, one state group per collection, with each collection's freshness lag
+function ingestion(lags) {
+  return {links: [{name: 'Local', status: 'healthy', state: Object.keys(lags).map(function (key) {
+    const dot = key.lastIndexOf('.');
+    const c = {name: key.slice(dot + 1)};
+    if (lags[key] !== null) {
+      c.freshnessLag = lags[key];
+    }
+    return {progress: 1.0, scopes: [{name: key.slice(0, dot), collections: [c]}]};
+  })}]};
+}
+
 export default [
 
   // ----------------------------------------------------------------- catalog
@@ -575,6 +627,78 @@ export default [
     // a disconnected link drops out of the status, and its stale count must not linger
     env.cwQueryService.applyShadowingStats({links: []});
     equal(hotel.itemsRemaining, null);
+  }],
+
+  ['each poll asks only for what the workbench shows', function () {
+    const env = statusEnv();
+    const hotel = collection('db1', 's1', 'hotel'), beer = collection('db2', 's2', 'beer');
+    env.cwQueryService.shadows.push(hotel, beer);
+
+    equal(JSON.stringify(env.poll()), '{}', 'the first poll fetches every collection');
+    equal(JSON.stringify(env.poll()), '{"worst":5}', 'then only the furthest behind');
+
+    hotel.expanded = true;
+    const opened = env.poll();
+    equal(JSON.stringify(opened), '{"database":"db1","scope":"s1","collection":"hotel","link":"Local"}',
+          'an opened collection is asked for by name');
+    equal(JSON.stringify(env.poll()), '{"worst":5}', 'taking turns with the furthest behind');
+
+    beer.expanded = true;
+    equal(JSON.stringify(env.poll()), '{"link":"Local"}', 'two opened collections share only their link');
+
+    equal(JSON.stringify(env.poll(30000)), '{}', 'every collection again after 30 s');
+
+    hotel.expanded = beer.expanded = false;
+    env.cwQueryService.options.furthest_behind = 0;
+    const sent = env.requests.length;
+    env.poll();
+    equal(env.requests.length, sent, 'with nothing on screen that needs it, nothing is asked for');
+  }],
+
+  ['a filtered poll speaks only for the collections it asked about', function () {
+    let answer = ingestion({'s1.hotel': 7000, 's2.beer': 3000});
+    const env = statusEnv(function () { return answer; });
+    const hotel = collection('db1', 's1', 'hotel'), beer = collection('db1', 's2', 'beer');
+    env.cwQueryService.shadows.push(hotel, beer);
+    env.cwQueryService.options.furthest_behind = 0;
+    env.poll();
+    equal(hotel.freshness, '7s behind');
+    equal(beer.freshness, '3s behind');
+
+    // hotel's link stopped: the filtered status no longer lists it
+    hotel.expanded = true;
+    answer = {links: []};
+    equal(JSON.stringify(env.poll()), '{"database":"db1","scope":"s1","collection":"hotel","link":"Local"}');
+    equal(hotel.freshness, null, 'a collection the filter covers but the status leaves out is not ingesting');
+    equal(hotel.remaining, env.cwQueryService.datasetDisconnectedState, 'and is shown as disconnected');
+    equal(beer.freshness, '3s behind', 'one outside the filter keeps its lag');
+    const link = env.cwQueryService.getLinkFreshness({LinkName: 'Local'});
+    equal(link.known, 1, "the link's roll-up still counts the collection the poll did not ask about");
+    equal(link.worst, '3s behind');
+  }],
+
+  ['the furthest-behind list comes from worst=N, furthest behind first', function () {
+    const env = statusEnv(function (params) {
+      return params.worst
+        ? ingestion({'s1.hotel': 2000, 's1.route': 90000, 's2.beer': 0})
+        : ingestion({'s1.hotel': 1000, 's1.route': 1000, 's2.beer': 1000, 's2.brewery': 4000});
+    });
+    const hotel = collection('db1', 's1', 'hotel'), route = collection('db1', 's1', 'route'),
+          beer = collection('db1', 's2', 'beer'), brewery = collection('db1', 's2', 'brewery');
+    env.cwQueryService.shadows.push(hotel, route, beer, brewery);
+    env.cwQueryService.options.furthest_behind = 3;
+    env.poll();
+    equal(env.cwQueryService.furthestBehind.map(r => r.name).join(),
+          'db1.s2.brewery,db1.s1.hotel,db1.s1.route', 'a full poll ranks every collection');
+
+    equal(JSON.stringify(env.poll()), '{"worst":3}');
+    equal(env.cwQueryService.furthestBehind.map(r => r.name + ' ' + r.freshness).join(),
+          'db1.s1.route 1m 30s behind,db1.s1.hotel 2s behind', 'an up-to-date collection is not listed');
+    equal(brewery.freshness, '4s behind', 'a collection worst=N leaves out keeps its last lag');
+    equal(route.freshness, '1m 30s behind', 'one it lists is updated');
+
+    env.cwQueryService.setFurthestBehind(0);
+    equal(env.cwQueryService.furthestBehind, null, 'turning the list off clears it');
   }],
 
 ];
