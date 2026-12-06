@@ -391,7 +391,7 @@ MUTATIONS = [
 
     ('the items remaining in a backfill are not shown',
      'cw_query_service.js',
-     """            shadow.itemsRemaining = collectionStats.itemsRemaining;
+     """          shadow.itemsRemaining = collectionStats.itemsRemaining;
 """,
      ''),
 
@@ -405,7 +405,7 @@ MUTATIONS = [
     # not take what it left out for collections that stopped ingesting.
     ('worst=N is taken to speak for every collection, so the rest look disconnected',
      'cw_query_service.js',
-     """      return collectionsStats.hasOwnProperty(shadow.datasetFullyQualifiedName);""",
+     """      return shadowStats(collectionsStats, shadow) !== undefined;""",
      """      return true;"""),
 
     ('a filtered poll is taken to speak for every collection',
@@ -427,6 +427,47 @@ MUTATIONS = [
      'cw_query_service.js',
      """        return b.freshnessLag - a.freshnessLag || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);""",
      """        return (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);"""),
+
+    # MB-75896: failures of the ingestion status request are shown, not swallowed.
+    ('a failed ingestion status poll is swallowed again',
+     'cw_query_service.js',
+     """      statusFailed(readIngestionStatusError(resp));""",
+     ''),
+
+    ('a single failed poll already reads as an outage',
+     'cw_query_service.js',
+     """  var FAILURES_BEFORE_ERROR = 3;""",
+     """  var FAILURES_BEFORE_ERROR = 1;"""),
+
+    ('a 403 keeps polling every 5 s',
+     'cw_query_service.js',
+     """    if (cwQueryService.ingestionStatus.forbidden && !force &&""",
+     """    if (false &&"""),
+
+    ("the server's asOf is ignored, so stale figures read as current",
+     'cw_query_service.js',
+     """    var asOf = toEpochMillis(json.asOf);""",
+     """    var asOf = null;"""),
+
+    ('no links at all is taken for a failure',
+     'cw_query_service.js',
+     """      state.empty = status.links.length === 0;""",
+     """      state.error = status.links.length === 0 ? "Ingestion status unavailable" : null;"""),
+
+    ('a collection listed without figures is taken to be ingesting',
+     'cw_query_service.js',
+     """        if (collectionStats != null && !collectionStats.notIngesting) {""",
+     """        if (collectionStats != null) {"""),
+
+    ('ingestion figures are looked up by a name the catalogue does not carry',
+     'cw_query_service.js',
+     """    var name = shadow.id;""",
+     """    var name = shadow.DatasetName;"""),
+
+    ('collections are matched without their database',
+     'cw_query_service.js',
+     """    return (database ? database + "\\u0000" : "") + scope + "." + collection;""",
+     """    return scope + "." + collection;"""),
 
     # HTTP links. The server's PUT replaces the whole link, so a field the
     # request leaves out is not left alone but removed.

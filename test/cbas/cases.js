@@ -130,7 +130,10 @@ function statusEnv(respond) {
       return undefined;
     }
     env.requests.push(Object.assign({}, config.params));
-    return env.$q.resolve({data: respond ? respond(config.params || {}) : {links: []}});
+    const answer = respond ? respond(config.params || {}) : {links: []};
+    // failed(status, body) stands for an HTTP error
+    return answer instanceof Failure ? env.$q.reject({status: answer.status, data: answer.data})
+                                     : env.$q.resolve({data: answer});
   });
   env.poll = function (advance) {
     env.now += advance === undefined ? 5000 : advance;
@@ -146,6 +149,9 @@ function statusEnv(respond) {
   };
   return env;
 }
+
+function Failure(status, data) { this.status = status; this.data = data; }
+function failed(status, data) { return new Failure(status, data); }
 
 // a collection as the workbench's keyspace query returns it: the name is in id, and
 // collectionName is the source collection it ingests from, deliberately different here
@@ -565,8 +571,8 @@ export default [
 
   ['each collection shows its own freshness lag, and each link the worst of them', function () {
     const env = makeEnv();
-    const shadow = (dv, name, link) => ({DataverseName: dv, DatasetName: name, LinkName: link,
-                                         datasetFullyQualifiedName: dv + '.' + name});
+    const shadow = (dv, name, link) => ({DataverseName: dv, id: name, collectionName: 'kv_' + name,
+                                         LinkName: link, datasetFullyQualifiedName: dv + '.' + name});
     const hotel = shadow('s1', 'hotel', 'Local'), airline = shadow('s1', 'airline', 'Local'),
           route = shadow('s1', 'route', 'Local'), beer = shadow('s2', 'beer', 'Local');
     env.cwQueryService.shadows.push(hotel, airline, route, beer);
@@ -595,7 +601,7 @@ export default [
 
   ['a collection missing from the ingestion status loses its freshness lag', function () {
     const env = makeEnv();
-    const hotel = {DataverseName: 's1', DatasetName: 'hotel', LinkName: 'Local',
+    const hotel = {DataverseName: 's1', id: 'hotel', collectionName: 'kv_hotel', LinkName: 'Local',
                    datasetFullyQualifiedName: 's1.hotel'};
     env.cwQueryService.shadows.push(hotel);
     env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [
@@ -610,8 +616,8 @@ export default [
 
   ['a collection shows how many items remain only when the server counted them', function () {
     const env = makeEnv();
-    const shadow = (name) => ({DataverseName: 's1', DatasetName: name, LinkName: 'Local',
-                               datasetFullyQualifiedName: 's1.' + name});
+    const shadow = (name) => ({DataverseName: 's1', id: name, collectionName: 'kv_' + name,
+                               LinkName: 'Local', datasetFullyQualifiedName: 's1.' + name});
     const hotel = shadow('hotel'), route = shadow('route');
     env.cwQueryService.shadows.push(hotel, route);
 
@@ -699,6 +705,135 @@ export default [
 
     env.cwQueryService.setFurthestBehind(0);
     equal(env.cwQueryService.furthestBehind, null, 'turning the list off clears it');
+  }],
+
+  ['a failing ingestion status says so after three polls in a row, and clears on success', function () {
+    let answer = ingestion({'s1.hotel': 7000});
+    const env = statusEnv(function () { return answer; });
+    const hotel = collection('db1', 's1', 'hotel');
+    env.cwQueryService.shadows.push(hotel);
+    const status = env.cwQueryService.ingestionStatus;
+    env.poll();
+    equal(status.stale, false, 'a fresh answer is not stale');
+    const asOf = status.asOf;
+    ok(asOf > 0, 'and is dated');
+
+    answer = failed(503, {errors: [{code: 23108, msg: 'The ingestion status is unavailable: no answer'}],
+                          status: 'errors'});
+    env.poll(30000);
+    env.poll(30000);
+    equal(status.error, null, 'two failures are not yet worth a message');
+    equal(status.stale, true, 'but what is shown is already out of date');
+    equal(status.asOf, asOf, 'and keeps the time it was current');
+    equal(hotel.freshness, '7s behind', 'the last figures stay on screen');
+    env.poll(30000);
+    equal(status.error, 'Ingestion status unavailable (HTTP 503): The ingestion status is unavailable: no answer, retrying',
+          'the third says what failed');
+
+    answer = failed(500);
+    env.poll(30000);
+    equal(status.error, 'Ingestion status unavailable (HTTP 500), retrying', 'an empty error body');
+    answer = failed(-1);
+    env.poll(30000);
+    equal(status.error, 'Ingestion status unavailable (no response), retrying', 'a request that timed out');
+
+    answer = ingestion({'s1.hotel': 1000});
+    env.poll(30000);
+    equal(status.error, null, 'the first success clears the message');
+    equal(status.stale, false, 'and the staleness');
+    equal(status.failures, 0);
+  }],
+
+  ['a stale answer from the server is shown as of when it was current', function () {
+    let answer = Object.assign(ingestion({'s1.hotel': 2000}), {stale: true, asOf: 1700000000000});
+    const env = statusEnv(function () { return answer; });
+    env.cwQueryService.shadows.push(collection('db1', 's1', 'hotel'));
+    const status = env.cwQueryService.ingestionStatus;
+    env.poll();
+    equal(status.stale, true, 'stale on the response');
+    equal(status.asOf, 1700000000000, 'dated by the server');
+    equal(status.error, null, 'a stale answer is not a failure');
+
+    answer = ingestion({'s1.hotel': 2000});
+    answer.links[0].stale = true;
+    answer.links[0].asOf = '2023-11-14T22:13:20Z';
+    env.poll(30000);
+    equal(status.stale, true, 'stale on a link');
+    equal(status.asOf, 1700000000000, 'dated by that link');
+  }],
+
+  ['a 403 says the user may not see ingestion status, and stops polling', function () {
+    const env = statusEnv(function () { return failed(403); });
+    const status = env.cwQueryService.ingestionStatus;
+    env.poll();
+    equal(status.forbidden, true);
+    equal(status.error, 'No permission to view ingestion status', 'at once, not after three tries');
+    const sent = env.requests.length;
+    env.poll();
+    env.poll(30000);
+    equal(env.requests.length, sent, 'no more requests');
+    env.poll(30000);
+    equal(env.requests.length, sent + 1, 'until a minute has passed, in case privileges change');
+  }],
+
+  ['no links at all is a state of its own, not a failure', function () {
+    let answer = {links: []};
+    const env = statusEnv(function () { return answer; });
+    const status = env.cwQueryService.ingestionStatus;
+    env.poll();
+    equal(status.empty, true, 'what a user who may see no link gets');
+    equal(status.error, null);
+    answer = {};
+    env.poll(30000);
+    equal(status.empty, true, 'and what an older server sends for an empty instance');
+
+    // a filtered answer that matches nothing says nothing about the rest
+    answer = ingestion({'s1.hotel': 0});
+    env.poll(30000);
+    equal(status.empty, false);
+    const hotel = collection('db1', 's1', 'hotel');
+    env.cwQueryService.shadows.push(hotel);
+    hotel.expanded = true;
+    answer = {links: []};
+    env.cwQueryService.options.furthest_behind = 0;
+    env.poll();
+    equal(status.empty, false, 'a filtered answer with no links');
+  }],
+
+  ['a collection listed without figures is disconnected, even on a connected link', function () {
+    const env = statusEnv(function () {
+      // MB-75895: a collection whose bucket the link is not ingesting from is listed with only a status
+      return {links: [{name: 'Local', status: 'stopped', buckets: [{name: 'b1', state: 'running'},
+                                                                  {name: 'b2', state: 'stopped'}],
+        state: [{progress: 1.0, scopes: [{database: 'db1', name: 's1',
+                                          collections: [{name: 'hotel', freshnessLag: 0}]}]},
+                {status: 'stopped', scopes: [{database: 'db1', name: 's1', collections: [{name: 'beer'}]}]}]}]};
+    });
+    const hotel = collection('db1', 's1', 'hotel'), beer = collection('db1', 's1', 'beer');
+    env.cwQueryService.shadows.push(hotel, beer);
+    env.cwQueryService.global_links.push({LinkName: 'Local', IsActive: true});
+    env.poll();
+    equal(hotel.freshness, 'up to date', 'the collection that is ingesting');
+    equal(beer.remaining, env.cwQueryService.datasetDisconnectedState,
+          'the one that is not, although its link is connected');
+    equal(beer.freshness, null);
+    equal(env.cwQueryService.getLinkFreshness({LinkName: 'Local'}).known, 1,
+          "and it does not count in the link's roll-up");
+  }],
+
+  ['the same scope in two databases is kept apart', function () {
+    const env = statusEnv(function () {
+      return {links: [{name: 'Local', status: 'healthy', state: [{progress: 1.0, scopes: [
+        {database: 'db1', name: 's1', collections: [{name: 'hotel', freshnessLag: 2000}]},
+        {database: 'db2', name: 's1', collections: [{name: 'hotel', freshnessLag: 9000}]}]}]}]};
+    });
+    const one = collection('db1', 's1', 'hotel'), two = collection('db2', 's1', 'hotel');
+    env.cwQueryService.shadows.push(one, two);
+    env.poll();
+    equal(one.freshness, '2s behind', 'db1');
+    equal(two.freshness, '9s behind', 'db2');
+    equal(env.cwQueryService.furthestBehind.map(r => r.name).join(), 'db2.s1.hotel,db1.s1.hotel',
+          'and each is listed under its own database');
   }],
 
 ];
