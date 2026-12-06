@@ -578,6 +578,67 @@ export default [
     });
   }],
 
+  ['no default chart plots a counter as it accumulates', function () {
+    // a _total only ever climbs; a chart of one says nothing until it is a rate
+    var groups = presetGroups();
+    Object.keys(groups).forEach(function (group) {
+      groups[group].forEach(function (chart) {
+        Object.keys(chart.stats).filter(function (path) {
+          return /^@cbas/.test(path) && /_total$/.test(path);
+        }).forEach(function (path) {
+          ok(/rate|increase/.test(JSON.stringify(describedAt(path).applyFunctions || [])),
+             path + ' in ' + group + ' is charted without a rate');
+          ok(/\/sec$/.test(describedAt(path).unit), path + ' is not titled as a rate');
+        });
+      });
+    });
+  }],
+
+  ['requests are charted as rates, and I/O in the bytes the service counts', function () {
+    [["@cbas.cbas_requests_total", "Request Rate", "number/sec"],
+     ["@cbas.cbas_http_requests_total", "HTTP Request Rate", "number/sec"],
+     // /proc/self/io read_bytes and write_bytes, whatever the metric's help says
+     ["@cbas.cbas_io_reads_total", "Disk Read Rate", "bytes/sec"],
+     ["@cbas.cbas_io_writes_total", "Disk Write Rate", "bytes/sec"]].forEach(function (c) {
+      var desc = describedAt(c[0]);
+      equal(desc.title, c[1]);
+      equal(desc.unit, c[2]);
+      equal(JSON.stringify(packOne(c[0]).applyFunctions), '["irate"]', c[0]);
+    });
+  }],
+
+  ['incoming records are named for what they are, not as bucket operations', function () {
+    var desc = describedAt("@cbas-.cbas_incoming_records_total");
+    equal(desc.title, "Incoming Record Rate");
+    ok(!/bucket|gets|sets/i.test(desc.desc), 'the description still speaks of a bucket');
+  }],
+
+  ['no default chart repeats the product name in its description', function () {
+    var groups = presetGroups();
+    Object.keys(groups).forEach(function (group) {
+      groups[group].forEach(function (chart) {
+        // the @system charts go by older names, which the page maps
+        Object.keys(chart.stats).filter(function (path) {
+          return /^@cbas/.test(path);
+        }).forEach(function (path) {
+          ok(!/Operational Insights/.test(describedAt(path).desc),
+             path + ' names the product in its description');
+        });
+      });
+    });
+  }],
+
+  ['the sum of LSM components and the largest partition have a chart each', function () {
+    var storage = presetGroups()["Storage"].map(function (chart) {
+      return Object.keys(chart.stats);
+    });
+    [["@cbas.cbas_lsm_disk_components"], ["@cbas.cbas_lsm_disk_components_max"]].forEach(function (one) {
+      ok(storage.some(function (stats) {
+        return JSON.stringify(stats) == JSON.stringify(one);
+      }), one[0] + ' has no chart of its own');
+    });
+  }],
+
   ['a histogram is a quantile of each node, and the worst node across the cluster', function () {
     var cfg = packOne("@cbas.cbas_request_duration_p95");
     equal(labelsOf(cfg).name, "cbas_request_duration_seconds_bucket");

@@ -828,6 +828,8 @@ function getStatAdditionalConfig(statName) {
   case "@query.n1ql_selects":
   case "@query.n1ql_warnings":
   case "@system.cm_rest_request_leaves_total":
+  case "@cbas.cbas_requests_total":
+  case "@cbas.cbas_http_requests_total":
   case "@cbas.cbas_io_reads_total":
   case "@cbas.cbas_io_writes_total":
     return {applyFunctions: ["irate"]};
@@ -1310,8 +1312,8 @@ function get76CompatDesc() {
         },
         "cbas_failed_to_parse_records_total": {
           unit: "number/sec",
-          title: "Parse Fail Rate",
-          desc: "Number of records Operational Insights failed to parse per second.",
+          title: "Parse Failure Rate",
+          desc: "Records per second, received from the sources of links, that failed to parse.",
           metric: {name: "cbas_failed_to_parse_records_total"},
         },
         "cbas/incoming_records_count": {
@@ -1322,8 +1324,8 @@ function get76CompatDesc() {
         },
         "cbas_incoming_records_total": {
           unit: "number/sec",
-          title: "Ops Rate",
-          desc: "Operations (gets + sets + deletes) per second processed by Operational Insights for this bucket.",
+          title: "Incoming Record Rate",
+          desc: "Records per second received from the sources of links: mutations and deletions alike.",
           metric: {name: "cbas_incoming_records_total"},
         },
       },
@@ -1365,7 +1367,7 @@ function get76CompatDesc() {
         "cbas_disk_used_bytes": {
           unit: "bytes",
           title: "Total Disk Size",
-          desc: "The total disk size used by Operational Insights.",
+          desc: "Bytes of disk used by the service's data.",
           metric: {name: "cbas_disk_used_bytes"},
         },
         "cbas_gc_time": {
@@ -1377,91 +1379,91 @@ function get76CompatDesc() {
         "cbas_gc_time_seconds_total": {
           unit: "second/sec",
           title: "Garbage Collection Time",
-          desc: "The amount of time in seconds spent performing JVM garbage collections for Operational Insights node.",
+          desc: "Seconds per second spent in JVM garbage collections.",
           metric: {name: "cbas_gc_time_seconds_total"},
         },
         "cbas_rebalance_successful_total": {
           unit: "number",
           title: "Total Successful Rebalances",
-          desc: "Total number of successful rebalances for Operational Insights on this server.",
+          desc: "Total number of successful rebalances of the service.",
           metric: {name: "cbas_rebalance_successful_total"},
         },
         "cbas_rebalance_cancelled_total": {
           unit: "number",
           title: "Total Cancelled Rebalances",
-          desc: "Total number of cancelled rebalances for Operational Insights on this server.",
+          desc: "Total number of cancelled rebalances of the service.",
           metric: {name: "cbas_rebalance_cancelled_total"},
         },
         "cbas_rebalance_failed_total": {
           unit: "number",
           title: "Total Failed Rebalances",
-          desc: "Total number of failed rebalances for Operational Insights on this server.",
+          desc: "Total number of failed rebalances of the service.",
           metric: {name: "cbas_rebalance_failed_total"},
         },
         "cbas_http_requests_total": {
-          unit: "number",
-          title: "Total HTTP Requests",
-          desc: "Total number of received HTTP requests for Operational Insights on this server.",
+          unit: "number/sec",
+          title: "HTTP Request Rate",
+          desc: "HTTP requests received per second.",
           metric: {name: "cbas_http_requests_total"},
         },
         "cbas_queued_http_requests_size": {
           unit: "number",
           title: "Queued HTTP Requests",
-          desc: "Number of queued http requests for Operational Insights on this server.",
+          desc: "Number of queued HTTP requests.",
           metric: {name: "cbas_queued_http_requests_size"},
         },
         "cbas_http_requests_failed_400_total": {
           unit: "number",
           title: "Status 400",
-          desc: "Total number of failed requests with HTTP status code 400 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 400.",
           metric: {name: "cbas_http_requests_failed_400_total"},
         },
         "cbas_http_requests_failed_401_total": {
           unit: "number",
           title: "Status 401",
-          desc: "Total number of failed requests with HTTP status code 401 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 401.",
           metric: {name: "cbas_http_requests_failed_401_total"},
         },
         "cbas_http_requests_failed_403_total": {
           unit: "number",
           title: "Status 403",
-          desc: "Total number of failed requests with HTTP status code 403 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 403.",
           metric: {name: "cbas_http_requests_failed_403_total"},
         },
         "cbas_http_requests_failed_404_total": {
           unit: "number",
           title: "Status 404",
-          desc: "Total number of failed requests with HTTP status code 404 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 404.",
           metric: {name: "cbas_http_requests_failed_404_total"},
         },
         "cbas_http_requests_failed_405_total": {
           unit: "number",
           title: "Status 405",
-          desc: "Total number of failed requests with HTTP status code 405 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 405.",
           metric: {name: "cbas_http_requests_failed_405_total"},
         },
         "cbas_http_requests_failed_409_total": {
           unit: "number",
           title: "Status 409",
-          desc: "Total number of failed requests with HTTP status code 409 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 409.",
           metric: {name: "cbas_http_requests_failed_409_total"},
         },
         "cbas_http_requests_failed_413_total": {
           unit: "number",
           title: "Status 413",
-          desc: "Total number of failed requests with HTTP status code 413 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 413.",
           metric: {name: "cbas_http_requests_failed_413_total"},
         },
         "cbas_http_requests_failed_500_total": {
           unit: "number",
           title: "Status 500",
-          desc: "Total number of failed requests with HTTP status code 500 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 500.",
           metric: {name: "cbas_http_requests_failed_500_total"},
         },
         "cbas_http_requests_failed_503_total": {
           unit: "number",
           title: "Status 503",
-          desc: "Total number of failed requests with HTTP status code 503 for Operational Insights on this server.",
+          desc: "Total number of requests that failed with HTTP status code 503.",
           metric: {name: "cbas_http_requests_failed_503_total"},
         }
       },
@@ -1794,12 +1796,12 @@ function get764CompatDesc() {
         "cbas_heap_memory_max_bytes": {
           unit: "bytes",
           title: "Heap Max",
-          desc: "Most bytes of JVM heap Operational Insights may use.",
+          desc: "Most bytes of JVM heap the service may use.",
         },
         "cbas_direct_memory_used_bytes": {
           unit: "bytes",
           title: "Direct Memory Used",
-          desc: "Bytes of JVM direct (off-heap) buffer memory used by Operational Insights.",
+          desc: "Bytes of JVM direct (off-heap) buffer memory in use.",
         },
         "cbas_job_memory_reserved_bytes": {
           unit: "bytes",
@@ -1825,7 +1827,7 @@ function get764CompatDesc() {
         // blob storage
         "cbas_cloud_cache_used_bytes": {
           unit: "bytes",
-          title: "Cache Drives Used",
+          title: "Local Cache Drives Used",
           desc: "Bytes used on the drives holding the local disk cache of blob storage, by the cache and anything else on them, as of their last pressure check. Reported only where data is evicted from the cache.",
         },
         "cbas_cloud_cache_capacity_bytes": {
@@ -1887,7 +1889,7 @@ function get70CompatDesc() {
         "sysproc_mem_resident_java_cbas": {
           unit: "bytes",
           title: "Service Memory Resident",
-          desc: "The memory used for Operational Insights service (cbas process + java process resident memory)."
+          desc: "Resident memory of the service: its cbas process and its java process together."
         },
         "sysproc_mem_resident_java": {
           unit: "bytes",
@@ -1985,32 +1987,32 @@ function get70CompatDesc() {
         "cbas_heap_memory_committed_bytes": {
           unit: "bytes",
           title: "Heap Committed",
-          desc: "Bytes of JVM heap committed for Operational Insights on this server."
+          desc: "Bytes of JVM heap committed."
         },
         "cbas_pending_requests": {
           unit: "number",
           title: "Pending Requests",
-          desc: "Number of pending requests for Operational Insights on this server."
+          desc: "Number of pending requests. Reported by the cluster controller."
         },
         "cbas_queued_jobs": {
           unit: "number",
           title: "Queued Jobs",
-          desc: "Number of queued jobs for Operational Insights on this server."
+          desc: "Number of queued jobs. Reported by the cluster controller."
         },
         "cbas_running_jobs": {
           unit: "number",
           title: "Running Jobs",
-          desc: "Number of running jobs for Operational Insights on this server."
+          desc: "Number of running jobs. Reported by the cluster controller."
         },
         "cbas_active_links": {
           unit: "number",
           title: "Active Links",
-          desc: "Number of active links for Operational Insights on this server."
+          desc: "Number of active links. Reported by the cluster controller."
         },
         "cbas_requests_total": {
-          unit: "number",
-          title: "Total Requests",
-          desc: "Total number of received requests for Operational Insights on this server."
+          unit: "number/sec",
+          title: "Request Rate",
+          desc: "Client requests received per second. Reported by the cluster controller."
         }
       }
     }
@@ -3125,7 +3127,7 @@ function get65CompatDesc() {
         "cbas_heap_used": {
           unit: "bytes",
           title: "Heap Used",
-          desc: "Bytes of JVM heap used by Operational Insights on this server."
+          desc: "Bytes of JVM heap in use."
         },
         "cbas_system_load_average": {
           unit: "number",
@@ -3135,17 +3137,17 @@ function get65CompatDesc() {
         "cbas_thread_count": {
           unit: "number",
           title: "Thread Count",
-          desc: "Number of threads for Operational Insights node."
+          desc: "Number of threads in the service's JVM."
         },
         "cbas_io_reads": {
           unit: "bytes/sec",
-          title: "Read Rate",
-          desc: "Number of disk bytes read on Operational Insights node per second."
+          title: "Disk Read Rate",
+          desc: "Bytes per second the service's JVM read from storage. Reported only where the operating system counts I/O per process, as Linux does."
         },
         "cbas_io_writes": {
           unit: "bytes/sec",
-          title: "Write Rate",
-          desc: "Number of disk bytes written on Operational Insights node per second."
+          title: "Disk Write Rate",
+          desc: "Bytes per second the service's JVM wrote to storage. Reported only where the operating system counts I/O per process, as Linux does."
         }
       },
 

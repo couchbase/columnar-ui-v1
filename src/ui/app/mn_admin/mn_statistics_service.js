@@ -907,7 +907,10 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         }]
       },
       cbasGroup("Storage", [
-        ["@cbas.cbas_lsm_disk_components", "@cbas.cbas_lsm_disk_components_max"],
+        //a cluster-wide sum and a per-partition maximum: on one axis the sum
+        //would flatten the maximum, which is the one with a limit to watch
+        ["@cbas.cbas_lsm_disk_components"],
+        ["@cbas.cbas_lsm_disk_components_max"],
         ["@cbas.cbas_lsm_merge_backlog_components"],
         ["@cbas.cbas_flush_p95", "@cbas.cbas_merge_p95"],
         ["@cbas.cbas_failed_flush_ops_total", "@cbas.cbas_failed_merge_ops_total"],
