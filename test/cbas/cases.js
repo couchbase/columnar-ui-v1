@@ -83,6 +83,7 @@ function catalogDialog(options) {
   }
   env.cwQueryService.awsRegions = REGIONS.slice();
   env.cwQueryService.links = options.links || [];
+  env.cwQueryService.global_links = options.globalLinks || [];
   env.controller.createNewCatalog();
   env.scope = env.modal.scope();
   env.digest();
@@ -92,6 +93,23 @@ function catalogDialog(options) {
   env.digest();
   return env;
 }
+
+// One global link of each type, as the metadata query reports them.
+const GLOBAL_LINKS = [
+  {LinkName: "s3Link", LinkType: "EXTERNAL", extLinkType: "S3"},
+  {LinkName: "gcsLink", LinkType: "EXTERNAL", extLinkType: "GCS"},
+  {LinkName: "httpLink", LinkType: "EXTERNAL", extLinkType: "HTTP"},
+  {LinkName: "azureLink", LinkType: "EXTERNAL", extLinkType: "AZUREBLOB"},
+  {LinkName: "kafkaLink", LinkType: "EXTERNAL", extLinkType: "KAFKA"},
+  {LinkName: "remoteLink", LinkType: "INTERNAL", extLinkType: "COUCHBASE"}
+];
+
+// The link each catalog source may be reached through - what the server accepts.
+const SOURCE_LINKS = {
+  AWS_GLUE: "s3Link", AWS_GLUE_REST: "s3Link", S3_TABLES: "s3Link",
+  BIGLAKE_METASTORE: "gcsLink",
+  REST: "httpLink", NESSIE: "httpLink", NESSIE_REST: "httpLink"
+};
 
 // An Iceberg collection dialog on `catalog`, with `catalogs` in the metadata.
 function icebergDialog(options) {
@@ -291,6 +309,56 @@ export default [
     env.digest();
     equal(env.scope.options.catalog_params.sigv4SigningName, "glue",
           'only S3_TABLES offers s3tables; carrying it over blanks the select');
+  }],
+
+  ['a catalog source is offered only the links of the type it needs', function () {
+    const env = catalogDialog({globalLinks: GLOBAL_LINKS});
+    Object.keys(SOURCE_LINKS).forEach(function (source) {
+      env.scope.options.catalog_source = source;
+      env.digest();
+      equal(JSON.stringify(env.scope.getAvailableLinks()), JSON.stringify([SOURCE_LINKS[source]]), source);
+    });
+  }],
+
+  ['every source the dialog offers knows which links it needs', function () {
+    const env = catalogDialog({globalLinks: GLOBAL_LINKS});
+    const offered = Array.from(env.render().querySelectorAll('#catalog_source option'))
+      .map(option => option.value).filter(Boolean);
+    ok(offered.length > 0, 'the dialog offers no sources');
+    offered.forEach(function (source) {
+      ok(SOURCE_LINKS[source], source + ' is offered but this test does not know its link');
+      env.scope.options.catalog_source = source;
+      env.digest();
+      equal(JSON.stringify(env.scope.getAvailableLinks()), JSON.stringify([SOURCE_LINKS[source]]), source);
+    });
+  }],
+
+  ['no link is offered until a source is chosen', function () {
+    const env = catalogDialog({globalLinks: GLOBAL_LINKS});
+    env.scope.options.catalog_source = "";
+    env.digest();
+    equal(env.scope.getAvailableLinks().length, 0);
+    const select = env.render().querySelector('#catalog_link');
+    ok(select.disabled, 'the link select stays disabled until there is a source');
+  }],
+
+  ['changing the source drops a link of the wrong type and keeps one that fits', function () {
+    const env = catalogDialog({globalLinks: GLOBAL_LINKS, source: "AWS_GLUE"});
+    env.scope.options.catalog_link = "s3Link";
+    env.digest();
+    env.scope.options.catalog_source = "S3_TABLES";
+    env.digest();
+    equal(env.scope.options.catalog_link, "s3Link", 'an S3 link still fits S3 Tables');
+    env.scope.options.catalog_source = "NESSIE";
+    env.digest();
+    equal(env.scope.options.catalog_link, "", 'an S3 link must not be sent for Nessie');
+  }],
+
+  ['the link list in the dialog follows the source', function () {
+    const env = catalogDialog({globalLinks: GLOBAL_LINKS, source: "BIGLAKE_METASTORE"});
+    const shown = Array.from(env.render().querySelectorAll('#catalog_link option'))
+      .map(option => option.value).filter(Boolean);
+    equal(JSON.stringify(shown), JSON.stringify(["gcsLink"]));
   }],
 
   // ------------------------------------------------------- iceberg collection

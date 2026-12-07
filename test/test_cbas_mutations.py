@@ -80,6 +80,26 @@ MUTATIONS = [
      """        createNewCatalogDialogScope.options.catalog_params.sigv4SigningName = "glue";""",
      ''),
 
+    ('a catalog is offered every link, whatever its source',
+     'cw_cbas_controller.js',
+     """          .filter(link => (link.extLinkType || "").toUpperCase() === linkType)""",
+     ''),
+
+    ('a link chosen for the previous source survives a change of source',
+     'cw_cbas_controller.js',
+     """          createNewCatalogDialogScope.options.catalog_link = "";""",
+     ''),
+
+    ('a source is mapped to the wrong link type',
+     'cw_constants_service.js',
+     """    NESSIE: "HTTP",""",
+     """    NESSIE: "S3","""),
+
+    ('the dialog lists links without asking the source first',
+     'cw_cbas_catalog_dialog.html',
+     """ng-disabled="!getRequiredLinkType()\"""",
+     ''),
+
     ('vending is offered by every catalog source, not only the REST ones',
      'cw_cbas_controller.js',
      """        return cwConstantsService.icebergVendingEnabled
