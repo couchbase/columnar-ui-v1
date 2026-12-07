@@ -165,7 +165,7 @@ export default [
   ['CREATE FUNCTION is offered on a link, and granted with its ON', function () {
     // The privilege an external function's link needs. Like CREATE COLLECTION,
     // the grammar reads it as one only before an ON.
-    const env = page();
+    const env = page({objects: [{kind: "LINK", Name: "api", linkType: "HTTP"}]});
     const scope = grantDialogForUser(env, "jo", "LINK");
     const checkbox = env.render().querySelector('#rbac_privilege_CREATE_FUNCTION');
     ok(checkbox, 'a link offers CREATE FUNCTION');
@@ -249,6 +249,25 @@ export default [
       failed = true;
     }
     ok(failed, 'a library has no DDL target form, so no DDL grant can be built');
+  }],
+
+  ['a target with a part left blank is refused, not written short', function () {
+    // Dropping the blank part does not leave half a reference: `db`.`sales`
+    // names a collection called sales, which nobody picked.
+    const build = (targetKind, target) => {
+      try {
+        return buildGrant({privileges: ["SELECT"], objectType: "COLLECTION", ddl: false,
+                           targetKind: targetKind, target: target, grantees: [ROLE("analyst")]});
+      } catch (error) {
+        return "";
+      }
+    };
+    equal(build("OBJECT", {database: "db", scope: "sales", name: ""}), "");
+    equal(build("OBJECT", {database: "db", scope: "", name: "orders"}), "");
+    equal(build("SCOPE", {database: "db", scope: ""}), "");
+    equal(build("DATABASE", {database: ""}), "");
+    equal(build("OBJECT", {database: "db", scope: "sales", name: "orders"}),
+          "GRANT SELECT ON COLLECTION `db`.`sales`.`orders` TO ROLE `analyst`");
   }],
 
   ['a target form the grammar does not accept is refused, not written', function () {
@@ -761,6 +780,143 @@ export default [
     env.digest();
     equal(scope.scopes.length, 1, 'and the scopes in the chosen database');
     equal(scope.scopes[0], "sales");
+  }],
+
+  ['the scope choices name the kind of object, not "object"', function () {
+    // "One object" left a user granting on a link to guess what name the
+    // field below wanted. The choices say it in the type's own words.
+    const env = page();
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.privileges = {CONNECT: true};
+    });
+    equal(scope.targetLabel("ANY"), "Every link");
+    equal(scope.targetLabel("NAME"), "One link");
+
+    const shown = Array.from(env.render().querySelectorAll('#rbac_target_kind option'))
+      .map(o => o.textContent.trim());
+    equal(shown.join(", "), "Every link, One link", 'and that is what the dropdown shows');
+
+    scope.options.objectType = "COLLECTION";
+    env.digest();
+    scope.options.privileges = {SELECT: true};
+    env.digest();
+    equal(scope.targetLabel("OBJECT"), "One collection", 'the words follow the type');
+
+    // An index privilege's one-object form names the collections it covers.
+    scope.options.objectType = "INDEX";
+    env.digest();
+    equal(scope.targetLabel("OBJECT"), "One collection");
+
+    // Over objects not yet created, ANY is where they may be made, not all of them.
+    scope.options.objectType = "DATABASE";
+    env.digest();
+    scope.options.privileges = {CREATE: true};
+    env.digest();
+    equal(scope.targetLabel("ANY"), "Everywhere");
+  }],
+
+  ['a link is picked from the links there are', function () {
+    const env = page({objects: [{kind: "LINK", Name: "s3link"}, {kind: "LINK", Name: "api"},
+                                {kind: "CATALOG", Name: "glue"}]});
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.privileges = {CONNECT: true};
+      s.options.targetKind = "NAME";
+    });
+    equal(scope.nameOptions.join(", "), "api, s3link", 'the links, and only the links');
+
+    const root = env.render();
+    const picker = root.querySelector('#rbac_object_name_choice');
+    ok(picker, 'a dropdown rather than a text box');
+    equal(root.querySelector('#rbac_object_name'), null, 'and no text box beside it');
+    equal(picker.options[0].textContent.trim(), "-- Select Link --");
+
+    picker.value = picker.options[2].value;
+    picker.dispatchEvent(new Event('change'));
+    env.digest();
+    equal(scope.statement(), "GRANT CONNECT ON LINK `s3link` TO ROLE `analyst`");
+  }],
+
+  ['a scoped name is offered from the scope chosen, and a stale pick is dropped', function () {
+    const env = page({
+      scopes: [{database: "db", scope: "sales"}, {database: "db", scope: "hr"}],
+      objects: [
+        {kind: "COLLECTION", DatabaseName: "db", DataverseName: "sales", Name: "orders"},
+        {kind: "VIEW", DatabaseName: "db", DataverseName: "sales", Name: "big_orders"},
+        {kind: "COLLECTION", DatabaseName: "db", DataverseName: "hr", Name: "staff"}]
+    });
+    const scope = grantDialog(env, "COLLECTION", s => {
+      s.options.privileges = {SELECT: true};
+      s.options.targetKind = "OBJECT";
+      s.options.target.database = "db";
+      s.options.target.scope = "sales";
+    });
+    equal(scope.nameOptions.join(", "), "orders", 'collections in db.sales, not its views');
+
+    scope.options.target.name = "orders";
+    env.digest();
+    equal(scope.statement(), "GRANT SELECT ON COLLECTION `db`.`sales`.`orders` TO ROLE `analyst`");
+
+    scope.options.target.scope = "hr";
+    env.digest();
+    equal(scope.nameOptions.join(", "), "staff");
+    equal(scope.options.target.name, "", 'orders is not in hr');
+    equal(scope.statement(), "", 'so nothing is named until something in hr is picked');
+  }],
+
+  ['a name is only ever picked, since a grant can only name what exists', function () {
+    // The engine refuses a grant on an object that does not exist, and whoever
+    // may grant may read all of the metadata, so the list is the whole choice.
+    const env = page({objects: [{kind: "LINK", Name: "s3link"}]});
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.privileges = {CONNECT: true};
+      s.options.targetKind = "NAME";
+    });
+    let root = env.render();
+    const picker = root.querySelector('#rbac_object_name_choice');
+    equal(Array.from(picker.options).map(o => o.textContent.trim()).join(", "),
+          "-- Select Link --, s3link", 'no way out to a typed name');
+    equal(root.querySelector('#rbac_object_name'), null, 'and no text box');
+
+    // Nothing of the kind: say so, rather than offer an empty list.
+    scope.options.objectType = "CATALOG";
+    env.digest();
+    scope.options.privileges = {DESCRIBE: true};
+    scope.options.targetKind = "NAME";
+    env.digest();
+    root = env.render();
+    equal(root.querySelector('#rbac_object_name_choice'), null);
+    equal(root.querySelector('#rbac_object_name'), null);
+    contains(root.textContent, "There is no linked catalog here to grant on");
+    equal(scope.statement(), "", 'and nothing to grant');
+  }],
+
+  ['a scoped name waits on its scope before saying there is none', function () {
+    const env = page({scopes: [{database: "db", scope: "sales"}], objects: []});
+    const scope = grantDialog(env, "COLLECTION", s => {
+      s.options.privileges = {SELECT: true};
+      s.options.targetKind = "OBJECT";
+    });
+    let root = env.render();
+    ok(root.querySelector('#rbac_object_name_choice'), 'an empty picker, to fill once the scope is chosen');
+    equal(root.textContent.indexOf("There is no collection"), -1);
+
+    scope.options.target.database = "db";
+    scope.options.target.scope = "sales";
+    env.digest();
+    contains(env.render().textContent, "There is no collection here to grant on");
+  }],
+
+  ['when the names cannot be read, the name is typed instead', function () {
+    const env = page({objects: null});
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.privileges = {CONNECT: true};
+      s.options.targetKind = "NAME";
+      s.options.target.name = "s3link";
+    });
+    const root = env.render();
+    equal(root.querySelector('#rbac_object_name_choice'), null);
+    ok(root.querySelector('#rbac_object_name'), 'the text box');
+    equal(scope.statement(), "GRANT CONNECT ON LINK `s3link` TO ROLE `analyst`");
   }],
 
   ['ticking a privilege in the rendered form reaches the statement', function () {

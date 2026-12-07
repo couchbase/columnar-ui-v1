@@ -225,6 +225,45 @@ MUTATIONS = [
      """<button class="outline" ng-click="rbacCtl.grantToUser(user)">Grant Privilege</button>""",
      ''),
 
+    # The grant dialog's words and names (MB-76087).
+    ('a blank part of the target is dropped, naming some other object',
+     'cw_rbac_service.js',
+     """      throw new Error("the target has no " + part);""",
+     ''),
+
+    ('the scope choices say "object" again, whatever the type',
+     'cw_rbac_service.js',
+     """      return "One " + noun;""",
+     """      return "One object";"""),
+
+    ('a name picked in one scope survives moving to another',
+     'cw_rbac_controller.js',
+     """          opened.scope.nameOptions.indexOf(options.target.name) < 0) {
+        options.target.name = "";""",
+     """          false) {"""),
+
+    ('a name the list lacks can be typed again',
+     'cw_rbac_controller.js',
+     """      namesKnown: rbacCtl.objectNames !== null,""",
+     """      namesKnown: false,"""),
+
+    ('a failed names read leaves no way to name the target',
+     'cw_rbac_controller.js',
+     """      objectNames: cwRbacService.getObjectNames().catch(function () {
+        return null;""",
+     """      objectNames: cwRbacService.getObjectNames().catch(function () {
+        return [];"""),
+
+    ('nothing of the kind shows an empty list, unexplained',
+     'cw_rbac_grant_dialog.html',
+     """<div class="desc" ng-if="namesKnown && namesReady() && !nameOptions.length">""",
+     """<div class="desc" ng-if="false">"""),
+
+    ('a scoped name says there is none before its scope is chosen',
+     'cw_rbac_controller.js',
+     """        return options.targetKind === "NAME" || (!!options.target.database && !!options.target.scope);""",
+     """        return true;"""),
+
                 # The grantee-scoped purge. It is addressed by account, and every segment of
     # that address has to survive the trip intact.
     ('a grantee name is not encoded into its path segment',

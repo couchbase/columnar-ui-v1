@@ -25,8 +25,9 @@ licenses/APL2.txt.
 // page reaches for that is not below fails DI here instead.
 //
 // The page's reads are SQL++ against Metadata.`Role`, Metadata.`Privilege`,
-// Metadata.`AssignedRole` and the databases and scopes, plus ns_server's user
-// list and /whoami, so a test seeds those and then drives the dialogs. Writes
+// Metadata.`AssignedRole`, the databases and scopes, and the names the grant
+// dialog offers (`objects`), plus ns_server's user list and /whoami, so a test
+// seeds those and then drives the dialogs. Writes
 // are whatever else reaches the query endpoint.
 //
 // Whether the viewer may change anything is two seeds: `canManage`, which is
@@ -70,6 +71,11 @@ function answerFor(statement, data) {
   if (statement.indexOf("Metadata.`Dataverse`") >= 0) {
     return data.keyspaces;
   }
+  // The grant dialog's Name picker: links, catalogs and the objects in each
+  // scope, one row per name tagged with what kind it is.
+  if (statement.indexOf("Metadata.`Library`") >= 0) {
+    return data.objects;
+  }
   return null;
 }
 
@@ -89,6 +95,10 @@ export function makeRbacEnv(options) {
     privileges: options.privileges || [],
     assignments: options.assignments || [],
     keyspaces: keyspaces,
+    // Rows as the names read answers them: {kind, Name} for a link or catalog,
+    // plus DatabaseName and DataverseName for anything scoped. `null` refuses
+    // the read.
+    objects: options.objects === undefined ? [] : options.objects,
     users: options.users || [],
     whoami: options.whoami || null,
     usersReadable: options.usersReadable === undefined ? true : !!options.usersReadable,
@@ -179,6 +189,9 @@ export function makeRbacEnv(options) {
         return data.engineUsers
           ? $q.resolve({data: {results: data.engineUsers}})
           : $q.resolve({data: {errors: [{code: 20001, msg: "Insufficient permissions"}]}});
+      }
+      if (statement.indexOf("Metadata.`Library`") >= 0 && data.objects === null) {
+        return $q.resolve({data: {errors: [{code: 20001, msg: "Insufficient permissions"}]}});
       }
       var results = answerFor(statement, data);
       if (results === null) {
