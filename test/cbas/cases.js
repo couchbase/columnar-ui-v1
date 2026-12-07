@@ -924,6 +924,54 @@ export default [
           'and each is listed under its own database');
   }],
 
+  // ------------------------------------------------- the database tree
+
+  ['hiding empty scopes hides a database left with none, until it gets a collection', function () {
+    const env = makeEnv();
+    const qc = env.controller, qqs = env.cwQueryService;
+    qqs.databases.push({DatabaseName: 'travel'}, {DatabaseName: 'sales'}, {DatabaseName: 'bare'});
+    qqs.dataverses.push({DatabaseName: 'travel', DataverseName: 'inventory'},
+                        {DatabaseName: 'travel', DataverseName: 'tenant'},
+                        {DatabaseName: 'sales', DataverseName: 'inventory'});
+    qqs.shadows.push(collection('travel', 'inventory', 'hotel'));
+    const sales = qqs.databases.filter(d => d.DatabaseName === 'sales')[0];
+    const salesInventory = qqs.dataverses.filter(d => d.DatabaseName === 'sales')[0];
+
+    equal(qc.scopeEmpty(salesInventory), true, 'a scope named like a full one in another database is still empty');
+    equal(qc.databaseEmpty(qqs.databases.filter(d => d.DatabaseName === 'travel')[0]), false,
+          'a database with one full scope is not empty, though another of its scopes is');
+    equal(qc.databaseEmpty(sales), true, 'one whose scopes are all empty is');
+    equal(qc.databaseEmpty(qqs.databases.filter(d => d.DatabaseName === 'bare')[0]), true, 'and so is one with no scope');
+
+    qqs.shadows.push(collection('sales', 'inventory', 'orders'));
+    equal(qc.databaseEmpty(sales), false, 'a collection created in it brings it back, with no reload');
+  }],
+
+  ['the tree hides empty databases with the toggle, and spaces databases as it spaces scopes', function () {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', '/_p/ui/cbas/cbas.html', false);
+    xhr.send();
+    const page = new DOMParser().parseFromString(xhr.responseText, 'text/html');
+    const databases = Array.from(page.querySelectorAll('section[ng-repeat="database in qc.databases"]'));
+    equal(databases.length, 1, 'one list of databases');
+    const db = databases[0];
+    equal(db && db.getAttribute('ng-if'), '!qc.databaseEmpty(database) || qc.showEmptyScopes()',
+          'an empty database follows the empty-scopes toggle');
+    ok(db && !/margin-bottom/.test(db.className), 'a database adds no margin of its own below its last scope');
+    const toggle = Array.from(page.querySelectorAll('a[ng-click="qc.toggleEmptyScopes()"]'))[0];
+    equal(toggle && toggle.textContent.replace(/\s+/g, ' ').trim(),
+          'Show empty databases/scopes Hide empty databases/scopes', 'the toggle names both');
+
+    const css = new CSSStyleSheet();
+    css.replaceSync(Array.from(page.querySelectorAll('style')).map(el => el.textContent).join('\n'));
+    const rule = sel => Array.from(css.cssRules).filter(r => r.selectorText === sel)[0];
+    const between = rule('.cbas-database + .cbas-database');
+    equal(between && between.style.marginTop, '1rem', 'with the header box, 1.5rem between databases, as between scopes');
+    const last = rule('.cbas-database > section:last-child');
+    ok(last && last.style.marginBottom === '0px' && last.style.getPropertyPriority('margin-bottom') === 'important',
+       'and the last scope of an open one adds nothing on top');
+  }],
+
   // ------------------------------------------------- collections taking updates
 
   ['a collection pulses after two polls with updates, and settles after two without', function () {

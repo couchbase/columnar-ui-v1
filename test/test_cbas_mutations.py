@@ -512,6 +512,47 @@ MUTATIONS = [
      """    return (database ? database + "\\u0000" : "") + scope + "." + collection;""",
      """    return scope + "." + collection;"""),
 
+    # MB-76082: empty databases hide with empty scopes, and databases are
+    # spaced as scopes are.
+    ('an empty database never hides',
+     'cw_cbas_controller.js',
+     """      return getDataverseInDatabase(database).every(qc.scopeEmpty);""",
+     """      return false;"""),
+
+    ('a database with any empty scope hides',
+     'cw_cbas_controller.js',
+     """      return getDataverseInDatabase(database).every(qc.scopeEmpty);""",
+     """      return getDataverseInDatabase(database).some(qc.scopeEmpty);"""),
+
+    ('a scope counts the collections of its namesakes in other databases',
+     'cw_cbas_controller.js',
+     """ &&
+            (!dataverse.DatabaseName || shadow.DatabaseName == dataverse.DatabaseName));""",
+     """);"""),
+
+    ('the tree ignores whether a database is empty',
+     'cbas.html',
+     """          ng-if="!qc.databaseEmpty(database) || qc.showEmptyScopes()"
+""",
+     ''),
+
+    ('the toggle still names only scopes',
+     'cbas.html',
+     """Show empty databases/scopes""",
+     """Show empty scopes"""),
+
+    ('an open database adds its last scope\'s margin to the gap below it',
+     'cbas.html',
+     """.cbas-database > section:last-child {
+  margin-bottom: 0 !important;
+}""",
+     ''),
+
+    ('databases are spaced more widely than scopes again',
+     'cbas.html',
+     '          class="text-small cbas-database"',
+     '          class="text-small margin-bottom-1-5 cbas-database"'),
+
     # MB-76050: up to date means a lag of 0; anything more is behind, a sub-second one as "< 1s".
     ('a sub-second lag reads as up to date',
      'cw_query_service.js',
