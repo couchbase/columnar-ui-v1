@@ -225,6 +225,18 @@ MUTATIONS = [
      """<button class="outline" ng-click="rbacCtl.grantToUser(user)">Grant Privilege</button>""",
      ''),
 
+    # The built-in Administrator (MB-76088).
+    ('the built-in Administrator loses its domain name',
+     'cw_rbac_service.js',
+     """  admin: "Built-in"
+""",
+     ''),
+
+    ('the built-in Administrator is offered grants the engine always refuses',
+     'cbas_rbac.html',
+     """<span ng-if="rbacCtl.canManage && !user.unknown && !rbacCtl.isBuiltInAdmin(user)">""",
+     """<span ng-if="rbacCtl.canManage && !user.unknown">"""),
+
     # The grant dialog's words and names (MB-76087).
     ('a blank part of the target is dropped, naming some other object',
      'cw_rbac_service.js',

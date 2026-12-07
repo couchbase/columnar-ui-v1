@@ -1405,6 +1405,42 @@ export default [
     contains(env.renderPage().textContent, "randy");
   }],
 
+  ['each account says which domain it is from, in an auth domain column', function () {
+    // As Users & Groups shows it. The built-in Administrator is in neither of
+    // the other domains, and reading as External said something false.
+    const env = page({whoami: {id: "Administrator", domain: "admin"}});
+    const root = env.renderPage();
+    const headers = Array.from(root.querySelectorAll('.cbui-table-header .cbui-table-cell'))
+      .map(h => h.textContent.trim());
+    ok(headers.indexOf("auth domain") >= 0, 'headers: ' + headers.join(", "));
+    const domainOf = id => {
+      const row = Array.from(root.querySelectorAll('.cbui-tablerow'))
+        .filter(r => r.textContent.trim().split(/\s+/)[0] === id)[0];
+      ok(row, 'no row for ' + id);
+      return row.querySelectorAll(':scope > .cbui-table-cell')[1].textContent.trim();
+    };
+    equal(domainOf("jo"), "Couchbase");
+    equal(domainOf("sam"), "External");
+    equal(domainOf("Administrator"), "Built-in");
+  }],
+
+  ['the built-in Administrator is offered nothing to grant, and is told why', function () {
+    // Full Admin bypasses service RBAC, and the engine refuses a grantee it
+    // cannot find among the cluster's users - which this account is not.
+    const env = page({whoami: {id: "Administrator", domain: "admin"}});
+    const admin = env.controller.users.filter(u => u.id === "Administrator")[0];
+    ok(admin, 'the viewer is listed');
+    env.controller.openUsers[admin.key] = true;
+    const root = env.renderPage();
+
+    const expanded = root.querySelector('.cbui-tablerow-expanded');
+    ok(expanded, 'the Administrator row opens');
+    const labels = Array.from(expanded.querySelectorAll('button')).map(b => b.textContent.trim());
+    equal(labels.indexOf('Grant Privilege'), -1, 'got: ' + labels.join(', '));
+    equal(labels.indexOf('Edit Service Roles'), -1, 'got: ' + labels.join(', '));
+    contains(expanded.textContent, "Full Admin");
+  }],
+
   ['the reads ask which account each grant was made to', function () {
     // Matching a grant to an account rather than to a name is only possible if
     // the id comes back with it. Nothing else on the page notices its absence -
