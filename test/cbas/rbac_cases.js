@@ -929,7 +929,7 @@ export default [
     env.digest();
     root = env.render();
     equal(Array.from(root.querySelector('#rbac_target_choice').options).map(o => o.textContent.trim()).join(", "),
-          "Every Linked Catalog");
+          "Every Catalog");
     equal(root.querySelector('#rbac_target_choice optgroup'), null, 'and no empty heading');
     equal(root.querySelector('#rbac_object_name'), null);
   }],
