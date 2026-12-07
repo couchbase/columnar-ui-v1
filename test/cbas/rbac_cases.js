@@ -122,9 +122,10 @@ export default [
     }), "GRANT SELECT ON ANY COLLECTION TO USER `jo`");
   }],
 
-  ['a privilege over objects that do not exist yet is written without ON', function () {
-    // GRANT CREATE COLLECTION IN SCOPE ... - no ON, because there is no
-    // collection to name. With an ON the parser reads a different privilege.
+  ['a DDL privilege is written without ON', function () {
+    // GRANT CREATE COLLECTION IN SCOPE ... - no ON, because a DDL privilege is
+    // held over a kind of object, never on one. With an ON the parser reads an
+    // object privilege, and the engine refuses DROP as one.
     equal(buildGrant({
       privileges: ["CREATE", "DROP"], objectType: "COLLECTION", ddl: true,
       targetKind: "SCOPE", target: {database: "db", scope: "sales"},
@@ -744,6 +745,20 @@ export default [
     equal(scope.options.targetKind, "ANY", 'and the target form is back to the default');
   }],
 
+  ['DROP and ALTER say they reach existing objects', function () {
+    // A DROP held over a scope drops what is there now, not just what is made
+    // later, so labelling every DDL privilege "not yet created" misled.
+    const env = page();
+    grantDialog(env, "LINK");
+    const root = env.render();
+    const note = p => root.querySelector('label[for="rbac_privilege_' + p + '"]').textContent;
+    equal(note("CREATE").indexOf("\u2014"), -1, 'CREATE needs no note: ' + note("CREATE"));
+    contains(note("DROP"), "existing");
+    contains(note("ALTER"), "existing");
+    equal(note("CONNECT").indexOf("existing"), -1, 'an object privilege carries no note');
+    equal(note("DROP").indexOf("not yet created"), -1);
+  }],
+
   ['the dialog refuses to mix a DDL privilege with one on an object', function () {
     // They are two statements to the parser. Sent as one, the second privilege
     // is read as part of the first's object clause.
@@ -784,30 +799,31 @@ export default [
 
   ['the scope choices name the kind of object, not "object"', function () {
     // "One object" left a user granting on a link to guess what name the
-    // field below wanted. The choices say it in the type's own words.
-    const env = page();
+    // field below wanted. The choices say it in the type's own words. (With
+    // the names unread a link's target is still two fields.)
+    const env = page({objects: null});
     const scope = grantDialog(env, "LINK", s => {
       s.options.privileges = {CONNECT: true};
     });
-    equal(scope.targetLabel("ANY"), "Every link");
-    equal(scope.targetLabel("NAME"), "One link");
+    equal(scope.targetLabel("ANY"), "Every Link");
+    equal(scope.targetLabel("NAME"), "One Link");
 
     const shown = Array.from(env.render().querySelectorAll('#rbac_target_kind option'))
       .map(o => o.textContent.trim());
-    equal(shown.join(", "), "Every link, One link", 'and that is what the dropdown shows');
+    equal(shown.join(", "), "Every Link, One Link", 'and that is what the dropdown shows');
 
     scope.options.objectType = "COLLECTION";
     env.digest();
     scope.options.privileges = {SELECT: true};
     env.digest();
-    equal(scope.targetLabel("OBJECT"), "One collection", 'the words follow the type');
+    equal(scope.targetLabel("OBJECT"), "One Collection", 'the words follow the type');
 
     // An index privilege's one-object form names the collections it covers.
     scope.options.objectType = "INDEX";
     env.digest();
-    equal(scope.targetLabel("OBJECT"), "One collection");
+    equal(scope.targetLabel("OBJECT"), "One Collection");
 
-    // Over objects not yet created, ANY is where they may be made, not all of them.
+    // A type with no ON form has only DDL privileges, so ANY reads as everywhere.
     scope.options.objectType = "DATABASE";
     env.digest();
     scope.options.privileges = {CREATE: true};
@@ -815,25 +831,54 @@ export default [
     equal(scope.targetLabel("ANY"), "Everywhere");
   }],
 
-  ['a link is picked from the links there are', function () {
+  ['a link is picked from one list: every link, or one of the links there are', function () {
+    // A link has no database or scope, so "every" and "one" need not be two
+    // fields: the list says "Every Link" and then names them.
     const env = page({objects: [{kind: "LINK", Name: "s3link"}, {kind: "LINK", Name: "api"},
                                 {kind: "CATALOG", Name: "glue"}]});
     const scope = grantDialog(env, "LINK", s => {
       s.options.privileges = {CONNECT: true};
-      s.options.targetKind = "NAME";
     });
-    equal(scope.nameOptions.join(", "), "api, s3link", 'the links, and only the links');
-
     const root = env.render();
-    const picker = root.querySelector('#rbac_object_name_choice');
-    ok(picker, 'a dropdown rather than a text box');
-    equal(root.querySelector('#rbac_object_name'), null, 'and no text box beside it');
-    equal(picker.options[0].textContent.trim(), "-- Select Link --");
+    const picker = root.querySelector('#rbac_target_choice');
+    ok(picker, 'one list for the target');
+    equal(root.querySelector('#rbac_target_kind'), null, 'not a Scope choice');
+    equal(root.querySelector('#rbac_object_name_choice'), null, 'nor a Name beside it');
+    equal(Array.from(picker.options).map(o => o.textContent.trim()).join(", "),
+          "Every Link, api, s3link", 'the links, and only the links');
+    // The names sit under their own heading, so "Every Link" is not read as
+    // one more of them.
+    const group = picker.querySelector('optgroup');
+    ok(group, 'the links are grouped');
+    equal(group.label, "Links");
+    equal(Array.from(group.querySelectorAll('option')).map(o => o.textContent.trim()).join(", "), "api, s3link");
+    equal(picker.options[0].parentNode, picker, '"Every Link" stands outside the group');
+    equal(scope.statement(), "GRANT CONNECT ON ANY LINK TO ROLE `analyst`");
 
     picker.value = picker.options[2].value;
     picker.dispatchEvent(new Event('change'));
     env.digest();
+    equal(scope.options.targetKind, "NAME");
     equal(scope.statement(), "GRANT CONNECT ON LINK `s3link` TO ROLE `analyst`");
+
+    picker.value = picker.options[0].value;
+    picker.dispatchEvent(new Event('change'));
+    env.digest();
+    equal(scope.statement(), "GRANT CONNECT ON ANY LINK TO ROLE `analyst`", 'and back again');
+  }],
+
+  ['a link called ANY is that link, not every link', function () {
+    const env = page({objects: [{kind: "LINK", Name: "ANY"}]});
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.privileges = {CONNECT: true};
+    });
+    const picker = env.render().querySelector('#rbac_target_choice');
+    picker.value = picker.options[1].value;
+    picker.dispatchEvent(new Event('change'));
+    env.digest();
+    equal(scope.statement(), "GRANT CONNECT ON LINK `ANY` TO ROLE `analyst`");
+    equal(env.render().querySelector('#rbac_target_choice').selectedIndex, 1,
+          'and the list shows that link picked, not "Every Link"');
   }],
 
   ['a scoped name is offered from the scope chosen, and a stale pick is dropped', function () {
@@ -854,7 +899,9 @@ export default [
 
     scope.options.target.name = "orders";
     env.digest();
-    equal(scope.statement(), "GRANT SELECT ON COLLECTION `db`.`sales`.`orders` TO ROLE `analyst`");
+    scope.options.privileges = {INSERT: true};
+    env.digest();
+    equal(scope.statement(), "GRANT INSERT ON COLLECTION `db`.`sales`.`orders` TO ROLE `analyst`");
 
     scope.options.target.scope = "hr";
     env.digest();
@@ -869,25 +916,22 @@ export default [
     const env = page({objects: [{kind: "LINK", Name: "s3link"}]});
     const scope = grantDialog(env, "LINK", s => {
       s.options.privileges = {CONNECT: true};
-      s.options.targetKind = "NAME";
     });
     let root = env.render();
-    const picker = root.querySelector('#rbac_object_name_choice');
-    equal(Array.from(picker.options).map(o => o.textContent.trim()).join(", "),
-          "-- Select Link --, s3link", 'no way out to a typed name');
+    equal(Array.from(root.querySelector('#rbac_target_choice').options).map(o => o.textContent.trim()).join(", "),
+          "Every Link, s3link", 'no way out to a typed name');
     equal(root.querySelector('#rbac_object_name'), null, 'and no text box');
 
-    // Nothing of the kind: say so, rather than offer an empty list.
+    // Nothing of the kind: every one is all there is to offer.
     scope.options.objectType = "CATALOG";
     env.digest();
     scope.options.privileges = {DESCRIBE: true};
-    scope.options.targetKind = "NAME";
     env.digest();
     root = env.render();
-    equal(root.querySelector('#rbac_object_name_choice'), null);
+    equal(Array.from(root.querySelector('#rbac_target_choice').options).map(o => o.textContent.trim()).join(", "),
+          "Every Linked Catalog");
+    equal(root.querySelector('#rbac_target_choice optgroup'), null, 'and no empty heading');
     equal(root.querySelector('#rbac_object_name'), null);
-    contains(root.textContent, "There is no linked catalog here to grant on");
-    equal(scope.statement(), "", 'and nothing to grant');
   }],
 
   ['a scoped name waits on its scope before saying there is none', function () {
@@ -917,6 +961,157 @@ export default [
     equal(root.querySelector('#rbac_object_name_choice'), null);
     ok(root.querySelector('#rbac_object_name'), 'the text box');
     equal(scope.statement(), "GRANT CONNECT ON LINK `s3link` TO ROLE `analyst`");
+  }],
+
+  ['the target is chosen before the privileges', function () {
+    // Which privileges make sense depends on what they are on, so the form
+    // asks that first: a privilege ticked first can be one the target rules out.
+    const env = page();
+    grantDialog(env, "COLLECTION");
+    const root = env.render();
+    const fields = Array.from(root.querySelectorAll('select, input'))
+      .map(e => e.id).filter(id => id === 'rbac_target_kind' || id.indexOf('rbac_privilege_') === 0);
+    equal(fields[0], 'rbac_target_kind', 'got: ' + fields.join(', '));
+  }],
+
+  ['one named object is offered no DDL privilege', function () {
+    const env = page();
+    const offered = scope => scope.privilegeOptions.map(p => p.privilege);
+    const scope = grantDialog(env, "COLLECTION");
+    ok(offered(scope).indexOf("CREATE") >= 0 && offered(scope).indexOf("SELECT") >= 0,
+       'every collection: ' + offered(scope).join(", "));
+
+    scope.options.targetKind = "OBJECT";
+    env.digest();
+    equal(offered(scope).indexOf("CREATE"), -1, 'one collection: ' + offered(scope).join(", "));
+    equal(offered(scope).indexOf("DROP"), -1);
+    ok(offered(scope).indexOf("SELECT") >= 0);
+  }],
+
+  ['one link is offered only what its kind of link can be used for', function () {
+    const env = page({objects: [{kind: "LINK", Name: "s3link", linkType: "S3"},
+                                {kind: "LINK", Name: "api", linkType: "HTTP"},
+                                {kind: "LINK", Name: "remote", linkType: "COUCHBASE"}]});
+    const scope = grantDialog(env, "LINK");
+    const offered = () => scope.privilegeOptions.map(p => p.privilege);
+    ok(offered().indexOf("CREATE FUNCTION") >= 0 && offered().indexOf("CONNECT") >= 0 &&
+       offered().indexOf("CREATE") >= 0, 'every link offers everything: ' + offered().join(", "));
+
+    scope.options.targetKind = "NAME";
+    scope.options.target.name = "s3link";
+    env.digest();
+    equal(offered().join(", "), "COPY TO, COPY FROM, CREATE COLLECTION, CREATE CATALOG, DESCRIBE",
+          'an S3 link');
+    contains(env.render().textContent, "S3 link", 'and the dialog says why the list is short');
+
+    scope.options.target.name = "api";
+    env.digest();
+    equal(offered().join(", "), "COPY FROM, CREATE COLLECTION, CREATE CATALOG, CREATE FUNCTION, DESCRIBE",
+          'an HTTP link');
+
+    scope.options.target.name = "remote";
+    env.digest();
+    equal(offered().join(", "), "CONNECT, DISCONNECT, COPY TO, COPY FROM, CREATE COLLECTION, DESCRIBE",
+          'a remote Couchbase link');
+  }],
+
+  ['a tick the newly picked link cannot use is dropped', function () {
+    const env = page({objects: [{kind: "LINK", Name: "s3link", linkType: "S3"},
+                                {kind: "LINK", Name: "api", linkType: "HTTP"}]});
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.targetKind = "NAME";
+      s.options.target.name = "api";
+    });
+    scope.options.privileges = {"CREATE FUNCTION": true, DESCRIBE: true};
+    env.digest();
+    equal(scope.statement(), "GRANT CREATE FUNCTION, DESCRIBE ON LINK `api` TO ROLE `analyst`");
+
+    scope.options.target.name = "s3link";
+    env.digest();
+    equal(scope.statement(), "GRANT DESCRIBE ON LINK `s3link` TO ROLE `analyst`",
+          'an S3 link cannot use CREATE FUNCTION, so it is not granted on one');
+
+    // Nor is it waiting, still ticked, for the way back to an HTTP link.
+    scope.options.target.name = "api";
+    env.digest();
+    equal(scope.statement(), "GRANT DESCRIBE ON LINK `api` TO ROLE `analyst`");
+  }],
+
+  ['a typed link, its kind unread, is offered every link privilege', function () {
+    // Its kind is unknown, so nothing is ruled out on its account.
+    const env = page({objects: null});
+    const scope = grantDialog(env, "LINK", s => {
+      s.options.targetKind = "NAME";
+      s.options.target.name = "s3link";
+    });
+    ok(scope.privilegeOptions.map(p => p.privilege).indexOf("CREATE FUNCTION") >= 0);
+    equal(scope.linkKindLabel, "");
+  }],
+
+  ['a privilege already held on the target is shown, and cannot be ticked', function () {
+    // analyst holds SELECT on db.sales.orders. Granting it again is no error -
+    // the engine skips what is held - but it is no grant either.
+    const env = page({
+      scopes: [{database: "db", scope: "sales"}],
+      objects: [{kind: "COLLECTION", DatabaseName: "db", DataverseName: "sales", Name: "orders"},
+                {kind: "COLLECTION", DatabaseName: "db", DataverseName: "sales", Name: "returns"}]
+    });
+    const scope = grantDialog(env, "COLLECTION", s => {
+      s.options.targetKind = "OBJECT";
+      s.options.target.database = "db";
+      s.options.target.scope = "sales";
+      s.options.target.name = "returns";
+    });
+    equal(!!scope.held.SELECT, false, 'not on returns');
+    scope.options.privileges = {SELECT: true, INSERT: true};
+    env.digest();
+
+    scope.options.target.name = "orders";
+    env.digest();
+    equal(scope.held.SELECT, true);
+    equal(!!scope.held.INSERT, false);
+    equal(scope.statement(), "GRANT INSERT ON COLLECTION `db`.`sales`.`orders` TO ROLE `analyst`",
+          'the tick on what is held is dropped');
+
+    const root = env.render();
+    equal(root.querySelector('#rbac_privilege_SELECT').disabled, true);
+    equal(root.querySelector('#rbac_privilege_INSERT').disabled, false);
+    contains(root.querySelector('label[for="rbac_privilege_SELECT"]').textContent, "already granted");
+
+    // Held on one collection is not held on every collection.
+    scope.options.targetKind = "ANY";
+    env.digest();
+    equal(!!scope.held.SELECT, false, 'every collection is a different grant');
+  }],
+
+  ['what is held follows a typed target as well as a picked one', function () {
+    const env = page({objects: null, scopes: [{database: "db", scope: "sales"},
+                                              {database: "db", scope: "hr"}]});
+    const scope = grantDialog(env, "COLLECTION", s => {
+      s.options.targetKind = "OBJECT";
+      s.options.target.database = "db";
+      s.options.target.scope = "sales";
+      s.options.target.name = "orders";
+    });
+    equal(scope.held.SELECT, true);
+    scope.options.target.scope = "hr";
+    env.digest();
+    equal(!!scope.held.SELECT, false, 'db.hr.orders is not what analyst holds');
+  }],
+
+  ['a user is shown what they hold directly', function () {
+    const env = page({
+      users: [{id: "jo", domain: "local", roles: []}],
+      privileges: [{Grantee: "jo", GranteeType: "USER", GranteeDomain: "local", Privilege: "CONNECT",
+                    Object: {ObjectType: "LINK", ObjectName: "remote"}}],
+      objects: [{kind: "LINK", Name: "remote", linkType: "COUCHBASE"}]
+    });
+    const scope = grantDialogForUser(env, "jo", "LINK", s => {
+      s.options.targetKind = "NAME";
+      s.options.target.name = "remote";
+    });
+    equal(scope.held.CONNECT, true);
+    equal(!!scope.held.DISCONNECT, false);
   }],
 
   ['ticking a privilege in the rendered form reaches the statement', function () {

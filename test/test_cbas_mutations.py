@@ -137,7 +137,7 @@ MUTATIONS = [
      """    return "ROLE " + quoteId(grantee.name);""",
      """    return quoteId(grantee.name);"""),
 
-    ('a privilege over objects not yet created grows an ON',
+    ('a DDL privilege grows an ON',
      'cw_rbac_service.js',
      """    return " " + objectTypeKey + scopeClause;""",
      """    return " ON " + objectTypeKey + scopeClause;"""),
@@ -185,6 +185,7 @@ MUTATIONS = [
      """      if (newType !== oldType) {
         options.privileges = {};
         options.targetKind = "ANY";
+        options.target.name = "";
       }""",
      ''),
 
@@ -210,13 +211,13 @@ MUTATIONS = [
 
     ('a grant to a user is written as a grant to a role of that name',
      'cw_rbac_controller.js',
-     """    grantPrivilege({name: user.id, type: "USER", domain: user.domain}, granteeLabel(user));""",
-     """    grantPrivilege({name: user.id, type: "ROLE"}, granteeLabel(user));"""),
+     """    grantPrivilege({name: user.id, type: "USER", domain: user.domain}, granteeLabel(user),""",
+     """    grantPrivilege({name: user.id, type: "ROLE"}, granteeLabel(user),"""),
 
     ('an external user is granted to as though they were local',
      'cw_rbac_controller.js',
-     """    grantPrivilege({name: user.id, type: "USER", domain: user.domain}, granteeLabel(user));""",
-     """    grantPrivilege({name: user.id, type: "USER"}, granteeLabel(user));"""),
+     """    grantPrivilege({name: user.id, type: "USER", domain: user.domain}, granteeLabel(user),""",
+     """    grantPrivilege({name: user.id, type: "USER"}, granteeLabel(user),"""),
 
     # The markup half. A checkbox bound to a model nothing reads simply never
     # ticks anything, and no assertion short of a rendered template sees it.
@@ -224,6 +225,65 @@ MUTATIONS = [
      'cbas_rbac.html',
      """<button class="outline" ng-click="rbacCtl.grantToUser(user)">Grant Privilege</button>""",
      ''),
+
+    # Privileges follow the target (MB-76090).
+    ('one link is offered every link privilege, whatever its kind',
+     'cw_rbac_service.js',
+     """    if (type.key === "LINK" && targetKind === "NAME" && linkKind && !privilege.ddl) {""",
+     """    if (false) {"""),
+
+    ('CREATE FUNCTION is offered on a link that cannot call out',
+     'cw_rbac_service.js',
+     """  "CREATE FUNCTION": ["HTTP"]
+""",
+     ''),
+
+    ('one named object is offered DDL privileges',
+     'cw_rbac_service.js',
+     """    var targets = privilege.ddl ? type.ddlTargets : type.objectTargets;""",
+     """    var targets = type.ddlTargets.concat(type.objectTargets);"""),
+
+    ('DROP and ALTER read as reaching only objects not yet created again',
+     'cw_rbac_service.js',
+     """  return privilege === PRIVILEGES.CREATE ? "" : "every one, existing or yet to be created";""",
+     """  return "on objects not yet created";"""),
+
+    ('a tick the target no longer offers is still granted',
+     'cw_rbac_controller.js',
+     """          delete options.privileges[privilege];""",
+     ''),
+
+    ('a privilege already held reads as grantable',
+     'cw_rbac_service.js',
+     """    held[option.privilege] = (rows || []).some(function (row) {""",
+     """    held[option.privilege] = false && (rows || []).some(function (row) {"""),
+
+    ('a privilege held on one target reads as held on every other',
+     'cw_rbac_service.js',
+     """        return formatTarget(spec.objectType, spec.ddl, spec.targetKind, spec.target) === wanted;""",
+     """        return true;"""),
+
+    ('a tick on a privilege already held stays in the statement',
+     'cw_rbac_controller.js',
+     """        if (opened.scope.held[privilege]) {
+          delete options.privileges[privilege];""",
+     """        if (false) {"""),
+
+    ('what is held is not looked at again when a typed target changes',
+     'cw_rbac_controller.js',
+     """    opened.scope.$watchGroup(["options.target.database", "options.target.scope",
+                              "options.target.name", "options.target.arity"], refreshHeld);""",
+     ''),
+
+    ('a privilege already held can still be ticked',
+     'cw_rbac_grant_dialog.html',
+     """             ng-disabled="held[privilege.privilege]">""",
+     """>"""),
+
+    ('a user is matched against no rows of their own',
+     'cw_rbac_controller.js',
+     """                   user.privileges);""",
+     """                   []);"""),
 
     # The built-in Administrator (MB-76088).
     ('the built-in Administrator loses its domain name',
@@ -248,11 +308,26 @@ MUTATIONS = [
      """      return "One " + noun;""",
      """      return "One object";"""),
 
+    ('the links are listed with "Every Link", as though it were one of them',
+     'cw_rbac_grant_dialog.html',
+     """          <optgroup label="{{namesHeading()}}" ng-if="globalNames.length">""",
+     """          <optgroup ng-if="false"></optgroup><optgroup>"""),
+
     ('a name picked in one scope survives moving to another',
      'cw_rbac_controller.js',
      """          opened.scope.nameOptions.indexOf(options.target.name) < 0) {
         options.target.name = "";""",
      """          false) {"""),
+
+    ('a link is aimed at in two fields again, Scope and then Name',
+     'cw_rbac_controller.js',
+     """        return opened.scope.namesKnown && opened.scope.targetOptions.indexOf("NAME") >= 0;""",
+     """        return false;"""),
+
+    ('a link called ANY is taken for every link',
+     'cw_rbac_controller.js',
+     """        return options.targetKind === "NAME" ? "NAME:" + options.target.name : "ANY";""",
+     """        return options.targetKind === "NAME" ? options.target.name : "ANY";"""),
 
     ('a name the list lacks can be typed again',
      'cw_rbac_controller.js',
@@ -412,8 +487,10 @@ MUTATIONS = [
 
     ('the privilege checkbox writes to a model nothing reads',
      'cw_rbac_grant_dialog.html',
-     """             ng-model="options.privileges[privilege.privilege]">""",
-     """             ng-model="options.privilege[privilege.privilege]">"""),
+     """             ng-model="options.privileges[privilege.privilege]"
+             ng-disabled""",
+     """             ng-model="options.privilege[privilege.privilege]"
+             ng-disabled"""),
 
     ('an Azure link drops Disable SSL Verify on its way to the server',
      'cw_query_service.js',
