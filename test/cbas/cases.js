@@ -13,6 +13,9 @@ licenses/APL2.txt.
 // job is to turn a handful of form fields into that, and every mistake that
 // matters shows up there.
 
+import angular from "angular";
+import ngSanitize from "angular-sanitize";
+import uiBootstrap from "angular-ui-bootstrap";
 import {makeEnv} from "./env.js";
 import {ok, equal, contains, omits} from "./assert.js";
 import {type} from "./dom.js";
@@ -157,6 +160,7 @@ function failed(status, data) { return new Failure(status, data); }
 // collectionName is the source collection it ingests from, deliberately different here
 function collection(db, dv, name, link) {
   return {DatabaseName: db, DataverseName: dv, id: name, collectionName: 'kv_' + name,
+          bucketName: 'travel', scopeName: 'inventory',
           LinkName: link || 'Local', datasetFullyQualifiedName: dv + '.' + name, isDataset: true};
 }
 
@@ -587,16 +591,21 @@ export default [
     equal(hotel.freshness, 'up to date', 'hotel');
     equal(airline.freshness, '1m 5s behind', 'airline');
     equal(route.freshness, null, 'a lag the server does not know yet is not shown');
-    equal(beer.freshness, '< 1s behind', 'beer');
+    equal(beer.freshness, '< 1s behind', 'under a second is behind, though by less than one');
 
     const link = {LinkName: 'Local'};
     const all = env.cwQueryService.getLinkFreshness(link);
     equal(all.worst, '1m 5s behind', 'worst over the link');
-    equal(all.behind, 2, 'behind over the link');
+    equal(all.behind, 2, 'behind over the link, a sub-second lag among them');
     equal(all.known, 3, 'collections with a known lag');
+    equal(all.text, 'worst 1m 5s behind | 2 of 3 collections behind', 'on one line');
     const s2 = env.cwQueryService.getLinkFreshness(link, {DataverseName: 's2'});
-    equal(s2.worst, '< 1s behind', 'worst within one scope');
+    equal(s2.worst, '< 1s behind', 'worst within one scope, under a second');
     equal(s2.behind, 1, 'behind within one scope');
+    hotel.freshnessLag = 0;
+    env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [
+      {progress: 1.0, scopes: [{name: 's1', collections: [{name: 'hotel', freshnessLag: 0}]}]}]}]});
+    equal(env.cwQueryService.getLinkFreshness(link).text, 'collections up to date', 'with none behind');
   }],
 
   ['a collection missing from the ingestion status loses its freshness lag', function () {
@@ -625,8 +634,10 @@ export default [
     env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [
       {progress: 0.25, itemsRemaining: 1234567, timeLag: 65000,
        scopes: [{name: 's1', collections: [{name: 'hotel'}]}]},
-      {progress: 0.927, scopes: [{name: 's1', collections: [{name: 'route'}]}]}]}]});
+      {progress: 0.927, timeLag: 400, scopes: [{name: 's1', collections: [{name: 'route'}]}]}]}]});
     equal(hotel.itemsRemaining, 1234567, 'a backfill shows its count');
+    equal(hotel.timeLag, '1m 5s');
+    equal(route.timeLag, '< 1s', 'under a second is shown as such, not as nothing');
     equal(route.itemsRemaining, null, 'a catch-up has no count, so none is shown');
     equal(route.remaining, 1, 'though it is still not caught up');
 
@@ -641,13 +652,15 @@ export default [
     env.cwQueryService.shadows.push(hotel, beer);
 
     equal(JSON.stringify(env.poll()), '{}', 'the first poll fetches every collection');
-    equal(JSON.stringify(env.poll()), '{"worst":5}', 'then only the furthest behind');
+    let sent = env.requests.length;
+    env.poll();
+    equal(env.requests.length, sent, 'the furthest-behind list waits for the next full answer');
 
     hotel.expanded = true;
     const opened = env.poll();
     equal(JSON.stringify(opened), '{"database":"db1","scope":"s1","collection":"hotel","link":"Local"}',
           'an opened collection is asked for by name');
-    equal(JSON.stringify(env.poll()), '{"worst":5}', 'taking turns with the furthest behind');
+    ok(env.requests.every(params => !('worst' in params)), 'and worst=N never is');
 
     beer.expanded = true;
     equal(JSON.stringify(env.poll()), '{"link":"Local"}', 'two opened collections share only their link');
@@ -655,56 +668,131 @@ export default [
     equal(JSON.stringify(env.poll(30000)), '{}', 'every collection again after 30 s');
 
     hotel.expanded = beer.expanded = false;
-    env.cwQueryService.options.furthest_behind = 0;
-    const sent = env.requests.length;
+    sent = env.requests.length;
     env.poll();
     equal(env.requests.length, sent, 'with nothing on screen that needs it, nothing is asked for');
   }],
 
-  ['a filtered poll speaks only for the collections it asked about', function () {
+  ['a filtered poll moves only the rates of the collections it asked about', function () {
     let answer = ingestion({'s1.hotel': 7000, 's2.beer': 3000});
     const env = statusEnv(function () { return answer; });
     const hotel = collection('db1', 's1', 'hotel'), beer = collection('db1', 's2', 'beer');
     env.cwQueryService.shadows.push(hotel, beer);
-    env.cwQueryService.options.furthest_behind = 0;
     env.poll();
     equal(hotel.freshness, '7s behind');
     equal(beer.freshness, '3s behind');
 
-    // hotel's link stopped: the filtered status no longer lists it
+    // both taking updates, though only hotel is opened, so only hotel is asked about
     hotel.expanded = true;
-    answer = {links: []};
+    answer = {links: [{name: 'Local', state: [{progress: 0.5, mutationsPerSecond: 78000, scopes: [
+      {name: 's1', collections: [{name: 'hotel', freshnessLag: 12000}]},
+      {name: 's2', collections: [{name: 'beer', freshnessLag: 15000}]}]}]}]};
     equal(JSON.stringify(env.poll()), '{"database":"db1","scope":"s1","collection":"hotel","link":"Local"}');
-    equal(hotel.freshness, null, 'a collection the filter covers but the status leaves out is not ingesting');
-    equal(hotel.remaining, env.cwQueryService.datasetDisconnectedState, 'and is shown as disconnected');
-    equal(beer.freshness, '3s behind', 'one outside the filter keeps its lag');
+    env.poll();
+    equal(hotel.flowing, true, 'an opened collection starts pulsing between full answers');
+    equal(hotel.statusText, '7s behind | 78K items/sec', 'and shows its rate');
+    equal(beer.flowing, undefined, 'one outside the filter is left alone');
+    equal(hotel.freshness, '7s behind', 'its lag is still the full answer\'s');
+    equal(hotel.remaining, 0, 'and so is its progress');
+
+    // hotel's link stopped: the filtered status no longer lists it
+    answer = {links: []};
+    env.poll();
+    equal(hotel.flowing, false, 'a collection the filter covers but the status leaves out stops at once');
+    equal(hotel.statusText, '7s behind', 'and drops its rate');
+    equal(hotel.freshness, '7s behind', 'though it keeps the full answer\'s lag');
+    equal(hotel.remaining, 0, 'and the next full answer says whether it is disconnected');
     const link = env.cwQueryService.getLinkFreshness({LinkName: 'Local'});
-    equal(link.known, 1, "the link's roll-up still counts the collection the poll did not ask about");
-    equal(link.worst, '3s behind');
+    equal(link.known, 2, "the link's roll-up is the full answer's");
+    equal(link.worst, '7s behind');
   }],
 
-  ['the furthest-behind list comes from worst=N, furthest behind first', function () {
+  ['the furthest-behind list ranks the last full answer, furthest behind first', function () {
     const env = statusEnv(function (params) {
-      return params.worst
-        ? ingestion({'s1.hotel': 2000, 's1.route': 90000, 's2.beer': 0})
-        : ingestion({'s1.hotel': 1000, 's1.route': 1000, 's2.beer': 1000, 's2.brewery': 4000});
+      return Object.keys(params).length
+        ? ingestion({'s1.hotel': 2000, 's1.route': 90000, 's2.beer': 999})
+        : ingestion({'s1.hotel': 1000, 's1.route': 3000, 's2.beer': 500, 's2.brewery': 4000});
     });
     const hotel = collection('db1', 's1', 'hotel'), route = collection('db1', 's1', 'route'),
           beer = collection('db1', 's2', 'beer'), brewery = collection('db1', 's2', 'brewery');
     env.cwQueryService.shadows.push(hotel, route, beer, brewery);
     env.cwQueryService.options.furthest_behind = 3;
     env.poll();
-    equal(env.cwQueryService.furthestBehind.map(r => r.name).join(),
-          'db1.s2.brewery,db1.s1.hotel,db1.s1.route', 'a full poll ranks every collection');
-
-    equal(JSON.stringify(env.poll()), '{"worst":3}');
     equal(env.cwQueryService.furthestBehind.map(r => r.name + ' ' + r.freshness).join(),
-          'db1.s1.route 1m 30s behind,db1.s1.hotel 2s behind', 'an up-to-date collection is not listed');
-    equal(brewery.freshness, '4s behind', 'a collection worst=N leaves out keeps its last lag');
-    equal(route.freshness, '1m 30s behind', 'one it lists is updated');
+          'db1.s2.brewery 4s behind,db1.s1.route 3s behind,db1.s1.hotel 1s behind', 'a full poll ranks every collection');
+
+    hotel.expanded = true;
+    env.poll();
+    equal(env.cwQueryService.furthestBehind.map(r => r.name).join(),
+          'db1.s2.brewery,db1.s1.route,db1.s1.hotel', 'a filtered answer does not re-rank it');
+
+    const sent = env.requests.length;
+    env.cwQueryService.setFurthestBehind(5);
+    equal(env.requests.length, sent, 'a longer list asks the server nothing');
+    equal(env.cwQueryService.furthestBehind.map(r => r.name + ' ' + r.freshness).join(),
+          'db1.s2.brewery 4s behind,db1.s1.route 3s behind,db1.s1.hotel 1s behind,db1.s2.beer < 1s behind',
+          'but is ranked from the same answer at once, a sub-second lag last');
 
     env.cwQueryService.setFurthestBehind(0);
     equal(env.cwQueryService.furthestBehind, null, 'turning the list off clears it');
+  }],
+
+  ['the furthest-behind list, the links and the status lines always show the same answer', function () {
+    let answer;
+    const env = statusEnv(function () { return answer; });
+    const hotel = collection('db1', 's1', 'hotel'), route = collection('db1', 's1', 'route'),
+          beer = collection('db1', 's2', 'beer');
+    env.cwQueryService.shadows.push(hotel, route, beer);
+    const qqs = env.cwQueryService;
+    const status = qqs.ingestionStatus;
+    // every lag on screen, as each panel shows it
+    const screen = function () {
+      const link = qqs.getLinkFreshness({LinkName: 'Local'});
+      return JSON.stringify({
+        furthest: (qqs.furthestBehind || []).map(r => r.name + ' ' + r.freshness),
+        lines: [hotel, route, beer].map(c => c.id + ' ' + c.freshness + ' ' + c.remaining),
+        link: link && [link.worst, link.behind, link.known],
+        scopes: ['s1', 's2'].map(dv => { const f = qqs.getLinkFreshness({LinkName: 'Local'}, {DataverseName: dv});
+                                         return f && [f.worst, f.behind]; })});
+    };
+    const agrees = function (what) {
+      // a collection listed as behind shows that same lag on its own line, and the link's worst is the top of the list
+      qqs.furthestBehind.forEach(function (row) {
+        const shadow = [hotel, route, beer].filter(c => row.name === 'db1.' + c.DataverseName + '.' + c.id)[0];
+        equal(shadow.freshness, row.freshness, what + ': ' + row.name + ' on its line');
+      });
+      const link = qqs.getLinkFreshness({LinkName: 'Local'});
+      equal(link.worst, qqs.furthestBehind.length ? qqs.furthestBehind[0].freshness : 'up to date',
+            what + ': the link\'s worst heads the list');
+      equal(link.behind, qqs.furthestBehind.length, what + ': as many behind as listed');
+    };
+
+    answer = Object.assign(ingestion({'s1.hotel': 5000, 's1.route': 0, 's2.beer': 2000}), {asOf: 1700000000000});
+    env.poll();
+    agrees('first full answer');
+    const shown = screen();
+
+    // every answer between full ones disagrees with it, the opened collections' included
+    hotel.expanded = beer.expanded = true;
+    [ingestion({'s1.hotel': 0, 's1.route': 0, 's2.beer': 0}),
+     ingestion({'s1.hotel': 60000, 's1.route': 9000, 's2.beer': 30000}),
+     Object.assign(ingestion({'s1.hotel': 0}), {stale: true, asOf: 1}),
+     {links: []}].forEach(function (between, i) {
+      answer = between;
+      ok(Object.keys(env.poll()).length > 0, 'filtered poll ' + i);
+      equal(screen(), shown, 'filtered poll ' + i + ' leaves every panel on the full answer');
+      equal(status.asOf, 1700000000000, 'filtered poll ' + i + ' leaves it dated by the full answer');
+      equal(status.stale, false, 'filtered poll ' + i + ' does not make it stale');
+    });
+
+    answer = ingestion({'s1.hotel': 0, 's1.route': 7000, 's2.beer': 400});
+    equal(JSON.stringify(env.poll(30000)), '{}');
+    agrees('next full answer');
+    equal(screen(), JSON.stringify({
+      furthest: ['db1.s1.route 7s behind', 'db1.s2.beer < 1s behind'],
+      lines: ['hotel up to date 0', 'route 7s behind 0', 'beer < 1s behind 0'],
+      link: ['7s behind', 2, 3],
+      scopes: [['7s behind', 1], ['< 1s behind', 1]]}), 'which replaces every panel together');
   }],
 
   ['a failing ingestion status says so after three polls in a row, and clears on success', function () {
@@ -834,6 +922,276 @@ export default [
     equal(two.freshness, '9s behind', 'db2');
     equal(env.cwQueryService.furthestBehind.map(r => r.name).join(), 'db2.s1.hotel,db1.s1.hotel',
           'and each is listed under its own database');
+  }],
+
+  // ------------------------------------------------- collections taking updates
+
+  ['a collection pulses after two polls with updates, and settles after two without', function () {
+    const env = makeEnv();
+    const hotel = collection('db1', 's1', 'hotel'), route = collection('db1', 's1', 'route');
+    env.cwQueryService.shadows.push(hotel, route);
+    // one state entry listing both, as other ingestion strategies and older servers group them
+    const poll = (rate) => env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [
+      Object.assign({progress: 1.0, scopes: [{name: 's1', collections: [{name: 'hotel'}, {name: 'route'}]}]},
+                    rate === undefined ? {} : {mutationsPerSecond: rate})]}]});
+
+    poll(206);
+    equal(hotel.flowing, false, 'one poll with updates is not yet enough');
+    equal(hotel.flowRate, '206 items/sec', 'though the rate is known at once');
+    equal(hotel.flowStatus, 'idle', 'and the row calls it idle until it pulses');
+    poll(53000);
+    equal(hotel.flowing, true, 'two in a row are');
+    equal(route.flowing, true, 'and every collection in the entry takes its rate');
+    equal(hotel.flowStatus, '53K items/sec');
+    poll(0);
+    equal(hotel.flowing, true, 'one quiet poll does not stop it');
+    poll(1500);
+    equal(hotel.flowRate, '1.5K items/sec');
+    poll(0);
+    equal(hotel.flowing, true, 'a quiet poll between busy ones never counts as two');
+    poll(undefined);
+    equal(hotel.flowing, true, 'a server that reports no rate changes nothing');
+    poll(0);
+    equal(hotel.flowing, false, 'two quiet polls in a row do');
+    equal(hotel.flowStatus, 'idle');
+    poll(2500000);
+    equal(hotel.flowRate, '2.5M items/sec');
+
+  }],
+
+  ['the pulse gives way to the warning, and stops while the figures are stale or failing', function () {
+    const env = makeEnv();
+    const qc = env.controller;
+    const hotel = collection('db1', 's1', 'hotel');
+    env.cwQueryService.shadows.push(hotel);
+    const busy = {links: [{name: 'Local', state: [{progress: 1.0, mutationsPerSecond: 900,
+      scopes: [{name: 's1', collections: [{name: 'hotel'}]}]}]}]};
+    env.cwQueryService.applyShadowingStats(busy);
+    env.cwQueryService.applyShadowingStats(busy);
+    equal(qc.isIngesting(hotel), true, 'taking updates');
+
+    const status = env.cwQueryService.ingestionStatus;
+    status.stale = true;
+    equal(qc.isIngesting(hotel), false, 'stale figures do not pulse');
+    status.stale = false;
+    status.error = 'Ingestion status unavailable (HTTP 503), retrying';
+    equal(qc.isIngesting(hotel), false, 'nor do failing ones');
+    status.error = null;
+
+    hotel.remaining = env.cwQueryService.datasetDisconnectedState;
+    equal(qc.isIngesting(hotel), false, 'a collection that is not ingesting shows only its warning');
+    hotel.remaining = 0;
+
+    // its link stopped: the status no longer lists it
+    env.cwQueryService.applyShadowingStats({links: []});
+    equal(hotel.flowing, false, 'a collection that dropped out stops at once');
+    equal(hotel.statusText, 'not ingesting', 'and says so, with no rate');
+    env.cwQueryService.applyShadowingStats(busy);
+    equal(qc.isIngesting(hotel), false, 'and starts again only after two polls with updates');
+  }],
+
+  ['the status of a collection follows its name, and says nothing when up to date and idle', function () {
+    const env = makeEnv();
+    const qc = env.controller;
+    const hotel = collection('db1', 's1', 'hotel'), route = collection('db1', 's1', 'route');
+    env.cwQueryService.shadows.push(hotel, route);
+    const line = (shadow) => shadow.statusText || '';
+    const poll = (rate) => env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [
+      Object.assign({progress: 1.0, scopes: [{name: 's1', collections: [{name: 'hotel', freshnessLag: 0}]}]},
+                    rate === undefined ? {} : {mutationsPerSecond: rate}),
+      {progress: 1.0, scopes: [{name: 's1', collections: [{name: 'route'}]}]}]}]});
+
+    equal(line(hotel), '', 'nothing before the first poll');
+    poll(206);
+    equal(line(hotel), '', 'up to date and still idle: only the name, though updates have begun');
+    equal(qc.isIngesting(hotel), false);
+    poll(55000);
+    equal(line(hotel), 'up to date | 55K items/sec', 'the rate once the icon pulses');
+    equal(qc.isIngesting(hotel), true);
+    poll(0);
+    equal(line(hotel), 'up to date | 0 items/sec', 'a figure, not idle, while the icon still pulses');
+    equal(qc.isIngesting(hotel), true);
+    poll(0);
+    equal(line(hotel), '', 'only the name again with the icon still');
+    equal(qc.isIngesting(hotel), false);
+    equal(line(route), '', 'a collection with no lag or rate known says nothing');
+
+    // up to date means no gap at all; a sub-second one is still a gap
+    env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [{progress: 1.0, mutationsPerSecond: 0,
+      scopes: [{name: 's1', collections: [{name: 'hotel', freshnessLag: 400}]}]}]}]});
+    equal(line(hotel), '< 1s behind | idle', 'a sub-second lag, then the rate');
+
+    env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [{progress: 1.0, mutationsPerSecond: 0,
+      scopes: [{name: 's1', collections: [{name: 'hotel'}]}]}]}]});
+    equal(line(hotel), 'idle', 'with nothing before it, no separator');
+
+    env.cwQueryService.applyShadowingStats({links: [{name: 'Local', state: [{progress: 0.25, itemsRemaining: 1234567,
+      timeLag: 65000, mutationsPerSecond: 0, scopes: [{name: 's1', collections: [{name: 'hotel', freshnessLag: 0}]}]}]}]});
+    equal(line(hotel), 'progress 25% | 1.2M items remaining | 1m 5s est. time remaining | up to date | idle',
+          'a backfill says how it is going, even with no lag');
+
+    env.cwQueryService.applyShadowingStats({links: []});
+    equal(line(hotel), 'not ingesting', 'a collection that is not ingesting says so, with no rate');
+  }],
+
+  ['a collection no full answer has listed is muted as unknown, unless its link is down', function () {
+    let answer = ingestion({'s1.hotel': 0});
+    const env = statusEnv(function () { return answer; });
+    const qc = env.controller, qqs = env.cwQueryService;
+    const hotel = collection('db1', 's1', 'hotel'), fresh = collection('db1', 's1', 'fresh'),
+          down = collection('db1', 's1', 'down', 'Remote');
+    qqs.shadows.push(hotel, fresh, down);
+    qqs.global_links.push({LinkName: 'Local', IsActive: true}, {LinkName: 'Remote', IsActive: false});
+    equal(qc.isStatusUnknown(hotel), true, 'before the first answer, nothing is known');
+    env.poll();
+    equal(qc.isStatusUnknown(hotel), false, 'a collection the answer lists is known');
+    equal(qc.isStatusUnknown(fresh), true, 'one it leaves out on a connected link, newly created say, is not');
+    equal(qc.isStatusUnknown(down), false, 'one on a link that is down shows its warning instead');
+    equal(down.remaining, qqs.datasetDisconnectedState);
+
+    answer = ingestion({'s1.hotel': 0, 's1.fresh': 2000});
+    env.poll(30000);
+    equal(qc.isStatusUnknown(fresh), false, 'the next full answer that lists it makes it known');
+    equal(fresh.freshness, '2s behind');
+
+    const later = collection('db1', 's1', 'later');
+    qqs.shadows.push(later);
+    hotel.expanded = true;
+    env.poll();
+    equal(qc.isStatusUnknown(later), true, 'a filtered answer between full ones does not make one known');
+
+    env.validateCbasService.canAccessStats = function () { return false; };
+    equal(qc.isStatusUnknown(later), false, 'with no ingestion status to see, nothing is waiting on one');
+  }],
+
+  ['every collection icon in the tree pulses through one class, held still for reduced motion', function () {
+    const env = makeEnv();
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', '/_p/ui/cbas/cbas.html', false);
+    xhr.send();
+    equal(xhr.status, 200, 'the workbench template');
+    const page = new DOMParser().parseFromString(xhr.responseText, 'text/html');
+
+    // the collection rows: a collection icon beside the collection's name
+    const rows = Array.from(page.querySelectorAll('div.disclosure'))
+      .filter(el => el.querySelector('span.icon.fa-database') && el.textContent.indexOf('{{shadow.id}}') >= 0);
+    equal(rows.length, 3, 'one per view of the tree');
+    // the workbench's own tooltip defaults, as the console loads them (app_config.js), so a tooltip
+    // left on a row would be live here
+    const consoleTooltips = 'cbasConsoleTooltips';
+    angular.module(consoleTooltips, [uiBootstrap]).config(['$uibTooltipProvider', function (p) {
+      p.options({placement: 'auto right', trigger: 'outsideClick'});
+    }])
+      // cbas.js registers the real one with the workbench module; no count is shown here
+      .filter('humanNumber', function () { return function (n) { return n; }; });
+    const uib = angular.injector(['ng', ngSanitize, consoleTooltips]);
+    const $root = uib.get('$rootScope'), $compile = uib.get('$compile');
+    env.validateCbasService.canAccessStats = function () { return true; };
+    const compileRow = function (html) {
+      const scope = $root.$new();
+      scope.qc = env.controller;
+      scope.shadow = {id: 'hotel', LinkName: 'Local', remaining: 0, flowing: true, statusKnown: true,
+                      statusText: '7s behind | 55K items/sec'};
+      const holder = angular.element('<div></div>');
+      holder.html(html);
+      document.body.appendChild(holder[0]);
+      $compile(holder)(scope);
+      scope.$digest();
+      return {scope: scope, holder: holder, div: holder[0].querySelector('div.disclosure')};
+    };
+    rows.forEach(function (row, i) {
+      const view = 'view ' + i;
+      // the status is on the row itself, so the row has no tooltip of any kind
+      ['uib-tooltip-html', 'uib-tooltip', 'tooltip-trigger', 'title'].forEach(function (a) {
+        equal(row.getAttribute(a), null, view + ' has no ' + a);
+      });
+      const r = compileRow(row.outerHTML);
+      ok(r.div.classList.contains('ellipsis'), view + ' stays on one line, cut short');
+      const unknownIcon = r.div.querySelector('span.fa-database');
+      ok(!unknownIcon.classList.contains('ingest-unknown'), view + ' shows a known status at full strength');
+      r.scope.shadow.statusKnown = false;
+      r.scope.$digest();
+      ok(unknownIcon.classList.contains('ingest-unknown'), view + ' mutes the icon while the status is unknown');
+      r.scope.shadow.statusKnown = true;
+      r.scope.$digest();
+      const status = r.div.querySelector('em.cbas-collection-status');
+      ok(status, view + ' shows the status on the name\'s line');
+      equal(status && status.textContent.trim(), '7s behind | 55K items/sec', view + ' as the service built it');
+      r.scope.shadow.statusText = null;
+      r.scope.$digest();
+      ok(status && status.classList.contains('ng-hide'), view + ' shows only the name with no status');
+      r.scope.shadow.statusText = '7s behind | 55K items/sec';
+      r.scope.$digest();
+
+      const icon = r.div.querySelector('span.fa-database');
+      ok(icon.classList.contains('ingest-flowing'), view + ' pulses while taking updates');
+      icon.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+      $root.$digest();
+      equal(document.body.querySelector('.tooltip'), null, view + ' opens nothing on hover');
+      r.div.dispatchEvent(new MouseEvent('mouseout', {bubbles: true}));
+      $root.$digest();
+
+      r.scope.shadow.flowing = false;
+      r.scope.$digest();
+      ok(!icon.classList.contains('ingest-flowing'), view + ' is still when idle');
+      r.holder.remove();
+    });
+
+    // the status is on the row, so the separate status line and its dead rate and seqno spans are gone
+    ok(xhr.responseText.indexOf('shadow.mutationsPerSecond') < 0, 'no second, dead rate');
+    ok(xhr.responseText.indexOf('shadow.seqnoLag') < 0, 'nor a seqno lag nothing sets');
+    equal(page.querySelectorAll('em.cbas-collection-status').length, 3, 'a status on each collection row, only');
+
+    // a roll-up is one line too, cut short, with the whole of it in its tooltip
+    const rollups = Array.from(page.querySelectorAll('div[ng-show^="qc.getLinkFreshness("]'));
+    equal(rollups.length, 2, 'one roll-up per link, and one per link in each scope');
+    rollups.forEach(function (rollup, i) {
+      ok(rollup.classList.contains('ellipsis'), 'roll-up ' + i + ' stays on one line');
+      ok(rollup.getAttribute('uib-tooltip-html').indexOf('.text') >= 0, 'roll-up ' + i + ' gives its text in full');
+      const scope = $root.$new();
+      const summary = {text: 'worst 7s behind | 1 of 3 collections behind'};  // one object, as the service keeps
+      scope.qc = {getLinkFreshness: () => summary,
+                  ingestionStatusStyle: () => ({})};
+      const holder = angular.element('<div></div>');
+      holder.html(rollup.outerHTML);
+      document.body.appendChild(holder[0]);
+      $compile(holder)(scope);
+      scope.$digest();
+      equal(holder[0].innerText.trim(), 'worst 7s behind | 1 of 3 collections behind', 'roll-up ' + i + ' shows its text');
+      holder.remove();
+    });
+
+    const css = new CSSStyleSheet();
+    css.replaceSync(Array.from(page.querySelectorAll('style')).map(el => el.textContent).join('\n'));
+    const rules = Array.from(css.cssRules);
+    const pulse = rules.filter(r => r.selectorText === '.icon.ingest-flowing')[0];
+    ok(pulse && pulse.style.animationName === 'cw-ingest-pulse', 'the pulse is a CSS animation');
+    const still = rules.filter(r => r.media && r.media.mediaText.indexOf('prefers-reduced-motion') >= 0)
+      .map(r => Array.from(r.cssRules).filter(x => x.selectorText === '.icon.ingest-flowing')[0])[0];
+    ok(still && still.style.animationName === 'none', 'reduced motion holds the icon still');
+    ok(still && still.style.color, 'and marks it some other way');
+    const unknown = rules.filter(r => r.selectorText === '.icon.ingest-unknown')[0];
+    equal(unknown && unknown.style.opacity, '0.5', 'an unknown status is muted as stale figures are');
+
+    // opened, a linked collection names its link before its source collection and filter
+    const sources = Array.from(page.querySelectorAll('p[title="link, source collection and filter"]'));
+    equal(sources.length, 3, 'one source line per view of the tree');
+    sources.forEach(function (source, i) {
+      const scope = $root.$new();
+      scope.shadow = {LinkName: 'ordersLink', bucketName: 'orders', scopeName: 'sales', collectionName: 'eu',
+                      filter: 'region = "eu"'};
+      const holder = angular.element('<div></div>');
+      holder.html(source.outerHTML);
+      document.body.appendChild(holder[0]);
+      $compile(holder)(scope);
+      scope.$digest();
+      equal(holder[0].innerText.replace(/\s+/g, ' ').trim(), 'ordersLink \u2192 orders.sales.eu | region = "eu"',
+            'view ' + i + ' gives link, source and filter');
+      scope.shadow = {bucketName: 'orders', scopeName: 'sales', collectionName: 'eu'};
+      scope.$digest();
+      equal(holder[0].innerText.replace(/\s+/g, ' ').trim(), 'orders.sales.eu', 'view ' + i + ' with no link, no arrow');
+      holder.remove();
+    });
   }],
 
 ];

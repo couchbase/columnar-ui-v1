@@ -52,6 +52,7 @@ export function makeEnv() {
     statements: statements,
     onHttp: function (handler) { state.handler = handler; },
     digest: function () { $rootScope.$digest(); },
+    compile: injector.get('$compile'),
     lastStatement: function () { return statements[statements.length - 1]; }
   };
 

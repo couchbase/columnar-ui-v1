@@ -403,15 +403,58 @@ MUTATIONS = [
 
     # MB-75612: each poll asks for only part of the ingestion status, and must
     # not take what it left out for collections that stopped ingesting.
-    ('worst=N is taken to speak for every collection, so the rest look disconnected',
-     'cw_query_service.js',
-     """      return shadowStats(collectionsStats, shadow) !== undefined;""",
-     """      return true;"""),
-
     ('a filtered poll is taken to speak for every collection',
      'cw_query_service.js',
      """    return !view.filter || statusFilters.every(function (filter) {""",
      """    return true || statusFilters.every(function (filter) {"""),
+
+    # MB-76050: every figure on screen comes from the last full answer, so the
+    # furthest-behind list, the links and the status lines never disagree.
+    ('a filtered answer writes lags and progress, out of step with the other panels',
+     'cw_query_service.js',
+     """      updateDatasetActivity(collectionsStats, function (shadow) {""",
+     """      updateDatasetShadowingProgress(collectionsStats, function (shadow) {"""),
+
+    ('a filtered answer re-ranks the furthest-behind list',
+     'cw_query_service.js',
+     """        return inStatusView(view, shadow);
+      });
+      return;""",
+     """        return inStatusView(view, shadow);
+      });
+      updateFurthestBehind(collectionsStats);
+      return;"""),
+
+    ('a filtered answer dates and stales the snapshot it did not replace',
+     'cw_query_service.js',
+     """    if (!_.isEmpty(view.params)) {
+      return;
+    }
+    state.stale = status.stale;""",
+     """    state.stale = status.stale;"""),
+
+    ('a filtered answer no longer moves the rates of the opened collections',
+     'cw_query_service.js',
+     """        return inStatusView(view, shadow);
+      });
+      return;""",
+     """        return false;
+      });
+      return;"""),
+
+    ('polls between full answers ask for worst=N again',
+     'cw_query_service.js',
+     """    return openedCollectionsView();
+  }""",
+     """    return openedCollectionsView() || {kind: "worst", params: {worst: furthestBehindCount()}};
+  }"""),
+
+    ('a longer furthest-behind list waits for a request rather than re-ranking the snapshot',
+     'cw_query_service.js',
+     """    if (lastFullStats) {
+      updateFurthestBehind(lastFullStats);""",
+     """    if (false) {
+      updateFurthestBehind(lastFullStats);"""),
 
     ('an opened collection is asked for by its source collection, not its own name',
      'cw_query_service.js',
@@ -451,8 +494,8 @@ MUTATIONS = [
 
     ('no links at all is taken for a failure',
      'cw_query_service.js',
-     """      state.empty = status.links.length === 0;""",
-     """      state.error = status.links.length === 0 ? "Ingestion status unavailable" : null;"""),
+     """    state.empty = status.links.length === 0;""",
+     """    state.error = status.links.length === 0 ? "Ingestion status unavailable" : null;"""),
 
     ('a collection listed without figures is taken to be ingesting',
      'cw_query_service.js',
@@ -468,6 +511,169 @@ MUTATIONS = [
      'cw_query_service.js',
      """    return (database ? database + "\\u0000" : "") + scope + "." + collection;""",
      """    return scope + "." + collection;"""),
+
+    # MB-76050: up to date means a lag of 0; anything more is behind, a sub-second one as "< 1s".
+    ('a sub-second lag reads as up to date',
+     'cw_query_service.js',
+     """    return typeof freshnessLag === "number" && freshnessLag > 0;""",
+     """    return typeof freshnessLag === "number" && freshnessLag >= 1000;"""),
+
+    ('the furthest-behind list leaves out sub-second lags',
+     'cw_query_service.js',
+     """return isBehind(collectionsStats[key].freshnessLag); })""",
+     """return collectionsStats[key].freshnessLag >= 1000; })"""),
+
+    ('a link does not count its sub-second collections as behind',
+     'cw_query_service.js',
+     """    if (isBehind(freshnessLag)) {
+      summary.behind++;""",
+     """    if (freshnessLag >= 1000) {
+      summary.behind++;"""),
+
+    ('a sub-second time remaining reads as nothing',
+     'cw_query_service.js',
+     """    if (millis < 1000) {
+      return "< 1s";
+    }
+""",
+     ''),
+
+    ('the rate is given in mutations again',
+     'cw_query_service.js',
+     """ + " items/sec";""",
+     """ + " mutations/sec";"""),
+
+    # MB-76050: a collection's icon pulses while it takes updates, without flicker,
+    # and never over its warning or while the figures are stale.
+    ('a single poll with updates already pulses, so a hovering rate flickers',
+     'cw_query_service.js',
+     """  var FLOW_POLLS = 2;""",
+     """  var FLOW_POLLS = 1;"""),
+
+    ('the rate each state entry reports is dropped again',
+     'cw_query_service.js',
+     """            "rate": rate,""",
+     """            "rate": null,"""),
+
+    ('a collection that dropped out of the status keeps pulsing',
+     'cw_query_service.js',
+     """        stopIngestActivity(shadow);
+""",
+     ''),
+
+    ('stale figures keep pulsing',
+     'cw_cbas_controller.js',
+     """      return shadow.flowing === true && !status.stale && !status.error &&""",
+     """      return shadow.flowing === true && !status.error &&"""),
+
+    ('the pulse is drawn over the warning of a collection that is not ingesting',
+     'cw_cbas_controller.js',
+     """          shadow.remaining !== cwQueryService.datasetDisconnectedState;
+    };""",
+     """          true;
+    };"""),
+
+    ('one view of the tree never pulses',
+     'cbas.html',
+     """'ingest-flowing' : qc.isIngesting(shadow)""",
+     """'ingest-flowing' : false"""),
+
+    ('one view of the tree puts a tooltip back on the collection row',
+     'cbas.html',
+     """                         class="disclosure padding-left-1 ellipsis"
+                         ng-class="{warning : shadow.LinkName""",
+     """                         class="disclosure padding-left-1 ellipsis" uib-tooltip-html="shadow.statusText"
+                         ng-class="{warning : shadow.LinkName"""),
+
+    ('the status line gives the rate before the icon pulses, so the two disagree',
+     'cw_query_service.js',
+     '    shadow.flowStatus = shadow.flowing ? shadow.flowRate : "idle";',
+     '    shadow.flowStatus = shadow.flowRate;'),
+
+    ('a collection that is not ingesting keeps its last rate on the status line',
+     'cw_query_service.js',
+     """    // the warning already says it is not ingesting
+    shadow.flowStatus = null;""",
+     ''),
+
+    ('the parts of a status run into each other',
+     'cw_query_service.js',
+     '    shadow.statusText = settled ? null : (parts.join(" | ") || null);',
+     '    shadow.statusText = settled ? null : (parts.join(" ") || null);'),
+
+    ('one view of the tree leaves the status off its row',
+     'cbas.html',
+     '{{shadow.statusText}}</em>',
+     '</em>'),
+
+    ('an up-to-date, idle collection still says so',
+     'cw_query_service.js',
+     '    var settled = !parts.length && shadow.freshness === "up to date" && !shadow.flowing;',
+     '    var settled = false;'),
+
+    ('an up-to-date collection taking updates shows only its name',
+     'cw_query_service.js',
+     '    var settled = !parts.length && shadow.freshness === "up to date" && !shadow.flowing;',
+     '    var settled = !parts.length && shadow.freshness === "up to date";'),
+
+    ('a collection that is not ingesting says nothing on its row',
+     'cw_query_service.js',
+     '      shadow.statusText = "not ingesting";',
+     '      shadow.statusText = null;'),
+
+    ('a backfill no longer says how far it has got',
+     'cw_query_service.js',
+     '      parts.push("progress " + shadow.progress + "%");',
+     ''),
+
+    ('a roll-up wraps onto more lines',
+     'cbas.html',
+     'margin-right-half ellipsis"',
+     'margin-right-half"'),
+
+    ('an unknown status is never muted',
+     'cw_cbas_controller.js',
+     """      return !!shadow.LinkName && !shadow.external && shadow.statusKnown !== true &&""",
+     """      return false &&"""),
+
+    ('every collection a full answer covers counts as known, listed or not',
+     'cw_query_service.js',
+     """        shadow.statusKnown = collectionStats != null;""",
+     """        shadow.statusKnown = true;"""),
+
+    ('a collection on a link that is down is muted over its warning',
+     'cw_cbas_controller.js',
+     """          shadow.remaining !== cwQueryService.datasetDisconnectedState &&
+          qc.validated.canAccessStats()""",
+     """          qc.validated.canAccessStats()"""),
+
+    ('a user who may not see ingestion status has every icon muted for good',
+     'cw_cbas_controller.js',
+     """          qc.validated.canAccessStats() && !cwQueryService.ingestionStatus.forbidden;""",
+     """          true;"""),
+
+    ('the unknown status is not drawn muted',
+     'cbas.html',
+     """.icon.ingest-unknown {
+  opacity: 0.5;
+}""",
+     ''),
+
+    ('one view of the tree never mutes an unknown status',
+     'cbas.html',
+     """, 'ingest-unknown' : qc.isStatusUnknown(shadow)}""",
+     """}"""),
+
+    ('one view of the tree leaves the link off the source line',
+     'cbas.html',
+     """<span ng-if="shadow.LinkName" class="cbas-source-link">{{shadow.LinkName}} &rarr; </span>""",
+     ''),
+
+    ('reduced motion still animates',
+     'cbas.html',
+     """    animation: none;
+    color: #2ca01c;""",
+     """    color: #2ca01c;"""),
 
     # HTTP links. The server's PUT replaces the whole link, so a field the
     # request leaves out is not left alone but removed.
