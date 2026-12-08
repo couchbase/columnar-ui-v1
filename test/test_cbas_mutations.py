@@ -932,6 +932,16 @@ MUTATIONS = [
      """angular.module("cwCbasSettings", [uiRouter, uiBootstrap])""",
      """angular.module("cwCbasSettings", [uiRouter])"""),
 
+    ('an older service is offered the external functions form',
+     'cw_settings_controller.js',
+     """functionsCtl.unsupported = !resp.data || !(ENABLED in resp.data);""",
+     """functionsCtl.unsupported = false;"""),
+
+    ('an empty furthest-behind list claims nothing is behind though no lag was reported',
+     'cw_query_service.js',
+     """cwQueryService.freshnessKnown = !keys.length || keys.some(function (key) {""",
+     """cwQueryService.freshnessKnown = true || keys.some(function (key) {"""),
+
     ('external functions switched off are never warned about',
      'cw_settings_controller.js',
      """return functionsCtl.values !== null && !loaded[ENABLED];""",

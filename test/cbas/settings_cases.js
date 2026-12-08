@@ -58,7 +58,9 @@ let counter = 0;
 // its PUT answers with instead of accepting.
 function makeSettingsEnv(options) {
   options = options || {};
-  const stored = Object.assign({}, CONFIG, NOT_SHOWN, options.config || {});
+  // `only` is the whole answer instead, as a service without these options gives it
+  const stored = options.only ? Object.assign({}, options.only)
+                              : Object.assign({}, CONFIG, NOT_SHOWN, options.config || {});
   const requests = [];
   const state = {handler: function () { return undefined; }};
 
@@ -194,6 +196,15 @@ export default [
     env.digest();
     equal(JSON.stringify(env.saved()), JSON.stringify({externalFunctionHttpEnabled: true}));
     omits(root.textContent, DISABLED_WARNING);
+  }],
+
+  ['a service older than 3.1 is not offered the form, nor said to have the functions switched off', function () {
+    // until a rolling upgrade completes, even a 3.1 node runs the older release's service
+    const env = makeSettingsEnv({only: {jvmArgs: null, storageBuffercacheSize: 268435456}});
+    const root = env.render();
+    contains(root.textContent, "not available until every node runs 3.1");
+    omits(root.textContent, DISABLED_WARNING);
+    equal(root.querySelectorAll('input').length, 0, 'no fields to fill in');
   }],
 
   ['external functions switched on are not warned about until they are switched off and saved', function () {

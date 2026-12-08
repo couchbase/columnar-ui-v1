@@ -805,6 +805,21 @@ export default [
     equal(env.cwQueryService.furthestBehind, null, 'turning the list off clears it');
   }],
 
+  ['the furthest-behind list does not say nothing is behind when no lag was reported', function () {
+    // a service older than 3.1 reports no freshness at all
+    let lags = {'s1.hotel': null, 's2.beer': null};
+    const env = statusEnv(function () { return ingestion(lags); });
+    env.cwQueryService.shadows.push(collection('db1', 's1', 'hotel'), collection('db1', 's2', 'beer'));
+    env.poll();
+    equal(env.cwQueryService.furthestBehind.length, 0);
+    equal(env.cwQueryService.freshnessKnown, false, 'no lag reported is not the same as none behind');
+
+    lags = {'s1.hotel': 0, 's2.beer': null};
+    env.poll(30000);
+    equal(env.cwQueryService.furthestBehind.length, 0);
+    equal(env.cwQueryService.freshnessKnown, true, 'one known lag of 0 is an answer');
+  }],
+
   ['the furthest-behind list, the links and the status lines always show the same answer', function () {
     let answer;
     const env = statusEnv(function () { return answer; });
