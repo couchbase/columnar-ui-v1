@@ -19,12 +19,15 @@ import mnSettingsCluster from "./mn_settings_cluster_controller.js";
 import mnSettingsQuery from "./mn_settings_query_controller.js";
 import mnSettingsAutoFailover from "./mn_settings_auto_failover_controller.js";
 import mnSettingsNotificationsService from "./mn_settings_notifications_service.js";
+import mnSettingsIngestionMetrics from "./mn_settings_ingestion_metrics_controller.js";
 
 import mnSettingsTemplate from "./mn_settings.html";
 import mnSettingsQueryTemplate from "./mn_settings_query.html";
 import mnSettingsClusterTemplate from "./mn_settings_cluster.html";
 import mnSettingsAutoFailoverTemplate from "./mn_settings_auto_failover.html";
 import mnSettingsNotificationsTemplate from "./mn_settings_notifications.html";
+import mnSettingsIngestionMetricsTemplate from "./mn_settings_ingestion_metrics.html";
+import mnSettingsBlobStorageTemplate from "./mn_settings_blob_storage.html";
 
 export default "mnSettings";
 
@@ -37,7 +40,8 @@ angular
     mnSettingsAutoFailover,
     mnSettingsCluster,
     mnSettingsQuery,
-    mnSettingsNotificationsService
+    mnSettingsNotificationsService,
+    mnSettingsIngestionMetrics
   ])
   .config(["$stateProvider", mnSettingsConfig])
   .controller("mnSettingsController", mnSettingsController);
@@ -63,6 +67,7 @@ function mnSettingsConfig($stateProvider) {
     })
     .state('app.admin.settings.cluster', {
       url: '/cluster',
+      resolve: {settingsSection: () => "general"},
       views: {
         "": {
           controller: 'mnSettingsClusterController as settingsClusterCtl',
@@ -75,7 +80,25 @@ function mnSettingsConfig($stateProvider) {
         "notifications@app.admin.settings.cluster": {
           controller: 'mnSettingsNotificationsController as settingsNotificationsCtl',
           template: mnSettingsNotificationsTemplate
+        },
+        "ingestionMetrics@app.admin.settings.cluster": {
+          controller: 'mnSettingsIngestionMetricsController as ingestionMetricsCtl',
+          template: mnSettingsIngestionMetricsTemplate
         }
+      }
+    })
+    // the same controller as General, saving only what this tab shows
+    .state('app.admin.settings.blobStorage', {
+      url: '/blobStorage',
+      resolve: {settingsSection: () => "blobStorage"},
+      views: {
+        "": {
+          controller: 'mnSettingsClusterController as settingsClusterCtl',
+          template: mnSettingsBlobStorageTemplate
+        }
+      },
+      data: {
+        permissions: "cluster.settings.read"
       }
     })
     .state('app.admin.settings.query', {

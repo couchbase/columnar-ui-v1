@@ -44,10 +44,12 @@ angular.module('mnSettingsCluster', [
   mnXDCRService,
   mnSettingsClusterService,
   mnClusterConfigurationService,
-]).controller('mnSettingsClusterController', ["$scope", "$q", "$uibModal", "$ocLazyLoad", "mnPoolDefault", "mnMemoryQuotaService", "mnSettingsClusterService", "mnHelper", "mnPromiseHelper", "mnClusterConfigurationService", "mnXDCRService", mnSettingsClusterController]);
+]).controller('mnSettingsClusterController', ["$scope", "$q", "$uibModal", "$ocLazyLoad", "mnPoolDefault", "mnMemoryQuotaService", "mnSettingsClusterService", "mnHelper", "mnPromiseHelper", "mnClusterConfigurationService", "mnXDCRService", "settingsSection", mnSettingsClusterController]);
 
-function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolDefault, mnMemoryQuotaService, mnSettingsClusterService, mnHelper, mnPromiseHelper, mnClusterConfigurationService, mnXDCRService) {
+function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolDefault, mnMemoryQuotaService, mnSettingsClusterService, mnHelper, mnPromiseHelper, mnClusterConfigurationService, mnXDCRService, settingsSection) {
   var vm = this;
+  // General and Blob Storage are tabs of their own, each saving only what it shows
+  var isBlobStorage = settingsSection === "blobStorage";
   vm.saveVisualInternalSettings = saveVisualInternalSettings;
   vm.onSelectAllXDCRLogLevels = onSelectAllXDCRLogLevels;
   vm.showAllXDCRLogLevels = showAllXDCRLogLevels;
@@ -89,6 +91,11 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
     }
     submitted = true;
     var queries = [];
+    if (isBlobStorage) {
+      queries.push(saveBlobStorageSettings());
+      finishSave(queries);
+      return;
+    }
     var promise1 = mnPromiseHelper(vm, mnSettingsClusterService.postPoolsDefault(vm.memoryQuotaConfig, false, vm.clusterName))
         .catchErrors("memoryQuotaErrors")
         .onSuccess(function () {
@@ -144,6 +151,20 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
       queries.push(promise9);
     }
 
+    queries = queries.concat(mnSettingsClusterService.getSubmitCallbacks().map(function (cb) {
+      return cb();
+    }));
+    finishSave(queries);
+  }
+  function finishSave(queries) {
+    var promiseAll = $q.all(queries)
+        .finally(() => (submitted = false));
+    mnPromiseHelper(vm, promiseAll)
+      .showGlobalSpinner()
+      .reloadState()
+      .showGlobalSuccess("Settings saved successfully!");
+  }
+  function saveBlobStorageSettings() {
     if (vm.isColumnar &&
         $scope.rbac.cluster.settings.write &&
         vm.blobStorageSettings &&
@@ -193,50 +214,9 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
         });
         return $q.reject(resp);
       });
-      var blobStoragePromise = mnPromiseHelper(vm, rawBlobStoragePromise).getPromise();
-      queries.push(blobStoragePromise);
+      return mnPromiseHelper(vm, rawBlobStoragePromise).getPromise();
     }
-
-    // if (mnPoolDefault.export.compat.atLeast79 &&
-    //     $scope.rbac.cluster.settings.write) {
-    //   promise9 = mnPromiseHelper(vm, mnSettingsClusterService
-    //       .postSettingsResource(vm.settingsResource))
-    //       .catchErrors("settingsResourceErrors")
-    //       .getPromise();
-    //   queries.push(promise9);
-    // }
-
-    // if (mnPoolDefault.export.compat.atLeast71 &&
-    //     mnPoolDefault.export.isEnterprise &&
-    //     $scope.rbac.cluster.settings.write) {
-    //   promise10 = mnPromiseHelper(vm, mnSettingsClusterService
-    //                              .postSettingsAnalytics(vm.settingsAnalytics))
-    //     .catchErrors("settingsAnalyticsErrors")
-    //     .getPromise();
-    //   queries.push(promise10);
-    // }
-
-    // if ($scope.rbac.cluster.admin.memcached.write) {
-    //   promise8 = mnPromiseHelper(vm, mnSettingsClusterService.postMemcachedSettings({
-    //     num_reader_threads: packThreadValue('reader'),
-    //     num_writer_threads: packThreadValue('writer'),
-    //     num_storage_threads: packThreadValue('storage')
-    //   }))
-    //     .catchErrors("dataServiceSettingsErrors")
-    //     .getPromise();
-    //   queries.push(promise8);
-    // }
-
-    queries = queries.concat(mnSettingsClusterService.getSubmitCallbacks().map(function (cb) {
-      return cb();
-    }));
-
-    var promiseAll = $q.all(queries)
-        .finally(() => (submitted = false));
-    mnPromiseHelper(vm, promiseAll)
-      .showGlobalSpinner()
-      .reloadState()
-      .showGlobalSuccess("Settings saved successfully!");
+    return $q.resolve();
   }
   function packThreadValue(type) {
     switch (vm[type + 'Threads']) {
@@ -273,6 +253,9 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
   function isFormInitialized() {
     let compat = mnPoolDefault.export.compat;
     let cluster = $scope.rbac.cluster;
+    if (isBlobStorage) {
+      return !(vm.isColumnar && cluster.settings.read) || vm.blobStorageSettings != void 0;
+    }
     return (vm.clusterName != void 0) && (vm.initialMemoryQuota != void 0) &&
       // (cluster.xdcr.settings.read ? (vm.replicationSettings != void 0) : true) &&
       // (cluster.admin.memcached.read ? (vm.readerThreads != void 0) : true) &&
@@ -282,8 +265,6 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
       // (cluster.settings.indexes.read ? (vm.indexSettings != void 0) : true) &&
       // ((compat.atLeast71 && mnPoolDefault.export.isEnterprise && cluster.settings.read) ?
       //   (vm.settingsAnalytics != void 0) : true) &&
-      ((vm.isColumnar && cluster.settings.read) ? (vm.blobStorageSettings != void 0) : true) &&
-
       mnSettingsClusterService.getInitChecker().every(v => v());
   }
   function onSelectAllXDCRLogLevels(selectedOption) {
@@ -308,6 +289,11 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
   function activate() {
     mnSettingsClusterService.clearSubmitCallbacks();
     mnSettingsClusterService.clearInitChecker();
+
+    if (isBlobStorage) {
+      loadBlobStorageSettings();
+      return;
+    }
 
     mnPromiseHelper(vm, mnPoolDefault.get())
       .applyToScope(function (resp) {
@@ -347,6 +333,66 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
         .then(settings => vm.settingsAnalytics = settings);
     }
 
+
+    if ($scope.rbac.cluster.admin.memcached.read) {
+      mnSettingsClusterService.getMemcachedSettings().then(function (rv) {
+        vm.readerThreads = unpackThreadValue(rv.data.num_reader_threads);
+        vm.writerThreads = unpackThreadValue(rv.data.num_writer_threads);
+        vm.storageThreads = unpackThreadValue(rv.data.num_storage_threads);
+        vm.readerThreadsFixed = unpackThreadsCount(rv.data.num_reader_threads);
+        vm.writerThreadsFixed = unpackThreadsCount(rv.data.num_writer_threads);
+        vm.storageThreadsFixed = unpackThreadsCount(rv.data.num_storage_threads);
+      });
+    }
+
+    if (mnPoolDefault.export.compat.atLeast66 &&
+        $scope.rbac.cluster.settings.read) {
+      mnSettingsClusterService.getSettingsRebalance().then(settings => {
+        vm.settingsRebalance = settings.data;
+      });
+    }
+
+    if (mnPoolDefault.export.compat.atLeast79 &&
+        $scope.rbac.cluster.settings.read) {
+      mnSettingsClusterService.getSettingsResource().then(settings => {
+        vm.settingsResource = settings.data;
+      });
+    }
+
+    if (mnPoolDefault.export.compat.atLeast65 &&
+        mnPoolDefault.export.isEnterprise &&
+        $scope.rbac.cluster.settings.read) {
+      mnSettingsClusterService.getSettingsRetryRebalance().then(function (data) {
+        vm.retryRebalanceCfg = data;
+
+        if (!$scope.rbac.cluster.settings.write) {
+          return;
+        }
+
+        $scope.$watch('settingsClusterCtl.retryRebalanceCfg', _.debounce(function (values) {
+          mnPromiseHelper(vm, mnSettingsClusterService
+                          .postSettingsRetryRebalance(values, {just_validate: 1}))
+            .catchErrors("retryRebalanceErrors");
+        }, 500, {leading: true}), true);
+      });
+    }
+
+    mnPromiseHelper(vm, mnMemoryQuotaService.memoryQuotaConfig(services, false, false))
+      .applyToScope(function (resp) {
+        vm.initialMemoryQuota = resp.indexMemoryQuota;
+        vm.memoryQuotaConfig = resp;
+      });
+
+    if ($scope.rbac.cluster.settings.indexes.read) {
+      mnPromiseHelper(vm, mnSettingsClusterService.getIndexSettings())
+        .applyToScope(function (indexSettings) {
+          vm.indexSettings = indexSettings;
+          vm.initialIndexSettings = _.clone(indexSettings);
+        });
+    }
+  }
+
+  function loadBlobStorageSettings() {
     if (vm.isColumnar && $scope.rbac.cluster.settings.read) {
       mnSettingsClusterService.getSettingsAnalytics()
         .then(function(settings) {
@@ -408,11 +454,6 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
           // signaling that the "Unchanged" placeholder on the secret key should be removed
           // (since credentials must be supplied as a pair).
           vm.editingCredentials = false;
-
-          // Register init checker for blob storage settings
-          mnSettingsClusterService.registerInitChecker(function() {
-            return vm.blobStorageSettings !== undefined;
-          });
 
           // Watch for credential changes
           function updateEditingCredentials() {
@@ -513,63 +554,6 @@ function mnSettingsClusterController($scope, $q, $uibModal, $ocLazyLoad, mnPoolD
 
           // Run initial validation
           validateStaticCredentials();
-        });
-    }
-
-    if ($scope.rbac.cluster.admin.memcached.read) {
-      mnSettingsClusterService.getMemcachedSettings().then(function (rv) {
-        vm.readerThreads = unpackThreadValue(rv.data.num_reader_threads);
-        vm.writerThreads = unpackThreadValue(rv.data.num_writer_threads);
-        vm.storageThreads = unpackThreadValue(rv.data.num_storage_threads);
-        vm.readerThreadsFixed = unpackThreadsCount(rv.data.num_reader_threads);
-        vm.writerThreadsFixed = unpackThreadsCount(rv.data.num_writer_threads);
-        vm.storageThreadsFixed = unpackThreadsCount(rv.data.num_storage_threads);
-      });
-    }
-
-    if (mnPoolDefault.export.compat.atLeast66 &&
-        $scope.rbac.cluster.settings.read) {
-      mnSettingsClusterService.getSettingsRebalance().then(settings => {
-        vm.settingsRebalance = settings.data;
-      });
-    }
-
-    if (mnPoolDefault.export.compat.atLeast79 &&
-        $scope.rbac.cluster.settings.read) {
-      mnSettingsClusterService.getSettingsResource().then(settings => {
-        vm.settingsResource = settings.data;
-      });
-    }
-
-    if (mnPoolDefault.export.compat.atLeast65 &&
-        mnPoolDefault.export.isEnterprise &&
-        $scope.rbac.cluster.settings.read) {
-      mnSettingsClusterService.getSettingsRetryRebalance().then(function (data) {
-        vm.retryRebalanceCfg = data;
-
-        if (!$scope.rbac.cluster.settings.write) {
-          return;
-        }
-
-        $scope.$watch('settingsClusterCtl.retryRebalanceCfg', _.debounce(function (values) {
-          mnPromiseHelper(vm, mnSettingsClusterService
-                          .postSettingsRetryRebalance(values, {just_validate: 1}))
-            .catchErrors("retryRebalanceErrors");
-        }, 500, {leading: true}), true);
-      });
-    }
-
-    mnPromiseHelper(vm, mnMemoryQuotaService.memoryQuotaConfig(services, false, false))
-      .applyToScope(function (resp) {
-        vm.initialMemoryQuota = resp.indexMemoryQuota;
-        vm.memoryQuotaConfig = resp;
-      });
-
-    if ($scope.rbac.cluster.settings.indexes.read) {
-      mnPromiseHelper(vm, mnSettingsClusterService.getIndexSettings())
-        .applyToScope(function (indexSettings) {
-          vm.indexSettings = indexSettings;
-          vm.initialIndexSettings = _.clone(indexSettings);
         });
     }
   }

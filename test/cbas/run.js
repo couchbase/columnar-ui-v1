@@ -17,10 +17,11 @@ import rbacCases from "./rbac_cases.js";
 import usersCases from "./users_cases.js";
 import statsCases from "./stats_cases.js";
 import settingsCases from "./settings_cases.js";
+import generalSettingsCases from "./general_settings_cases.js";
 
 const results = [];
 for (const [name, fn] of cases.concat(rbacCases).concat(settingsCases).concat(usersCases)
-                              .concat(statsCases)) {
+                              .concat(statsCases).concat(generalSettingsCases)) {
   const started = performance.now();
   let failure = null;
   try {

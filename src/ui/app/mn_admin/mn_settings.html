@@ -24,6 +24,12 @@ licenses/APL2.txt.
        ui-sref-active="selected">Query</a>-->
     <a
        ng-show="rbac.cluster.settings.read"
+       ui-sref="app.admin.settings.blobStorage"
+       ui-sref-active="selected">Blob Storage</a>
+    <!-- tabs plugged in from elsewhere go here, before Alerts, which stays last -->
+    <a
+       mn-pluggable-tabs-end
+       ng-show="rbac.cluster.settings.read"
        ui-sref="app.admin.settings.alerts"
        ui-sref-active="selected">Alerts</a>
   

@@ -66,7 +66,16 @@ function MnPluggableUiTabs(mnPluggableUiRegistry, mnPluggableTabUtil, $compile) 
         angular.element(targetTab).after(compiled);
       } else {
         let compiled = $compile(mnPluggableTabUtil.getTabTemplate(config, $attrs.mnTabBarName))($scope);
-        $element.append(compiled);
+        // a tab bar may keep tabs of its own after the plugged-in ones
+        let end = $element[0].querySelector("[mn-pluggable-tabs-end]");
+        if (end) {
+          // jqLite has after() but no before()
+          Array.prototype.forEach.call(compiled, function (node) {
+            end.parentNode.insertBefore(node, end);
+          });
+        } else {
+          $element.append(compiled);
+        }
       }
     });
   }

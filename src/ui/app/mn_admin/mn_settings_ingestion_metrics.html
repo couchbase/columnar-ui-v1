@@ -1,0 +1,133 @@
+<!--
+Copyright 2026-Present Couchbase, Inc.
+
+Use of this software is governed by the Business Source License included in
+the file licenses/BSL-Couchbase.txt.  As of the Change Date specified in that
+file, in accordance with the Business Source License, use of this software will
+be governed by the Apache License, Version 2.0, included in the file
+licenses/APL2.txt.
+-->
+
+<div class="ingestion-metrics-settings">
+  <label>Metrics Settings</label>
+
+  <p class="desc" ng-if="!ingestionMetricsCtl.canRead">
+    Viewing and changing these settings requires permission to manage the Analytics service.
+  </p>
+
+  <div class="error error-form margin-bottom-1" ng-if="ingestionMetricsCtl.error">
+    {{ingestionMetricsCtl.error}}
+  </div>
+
+  <p class="desc" ng-if="ingestionMetricsCtl.unsupported">
+    These settings are not available until every node runs 3.1 and the upgrade has completed.
+  </p>
+
+  <div
+     class="formrow"
+     ng-if="ingestionMetricsCtl.values"
+     ng-init="setting = ingestionMetricsCtl.intervalSetting">
+    <!-- set out like XDCR Maximum Processes: plain text beside its box -->
+    <div class="flex flex-items-center flex-gap-5">
+      <div>
+        {{setting.label}}
+        <span class="fa-stack icon-info" uib-tooltip="{{setting.help}}" tooltip-placement="auto right">
+          <span class="icon fa-circle-thin fa-stack-2x"></span>
+          <span class="icon fa-info fa-stack-1x"></span>
+        </span>
+      </div>
+      <input
+         id="{{setting.name}}"
+         type="number"
+         min="0"
+         required
+         aria-label="{{setting.label}}"
+         class="input-small input-short-1"
+         ng-disabled="!ingestionMetricsCtl.canEdit"
+         ng-model="ingestionMetricsCtl.values[setting.name]">
+    </div>
+    <p class="desc setting-effect" id="{{setting.name}}-effect" ng-if="ingestionMetricsCtl.effectOf(setting)">
+      {{ingestionMetricsCtl.effectOf(setting)}}
+    </p>
+  </div>
+
+  <p
+     id="collection-metrics-disclosure"
+     class="disclosure"
+     ng-class="{disclosed: ingestionMetricsCtl.expanded}"
+     ng-click="ingestionMetricsCtl.expanded = !ingestionMetricsCtl.expanded">
+    Collection-level Metrics
+  </p>
+  <div
+     id="collection-metrics-settings"
+     ng-show="ingestionMetricsCtl.expanded"
+     class="indent-1-5">
+
+    <div ng-if="ingestionMetricsCtl.values">
+      <div
+         class="formrow"
+         ng-repeat="setting in ingestionMetricsCtl.collectionSettings"
+         ng-if="ingestionMetricsCtl.isShown(setting)"
+         ng-switch="setting.type">
+        <label class="inline" for="{{setting.name}}">{{setting.label}}</label>
+        <span class="fa-stack icon-info" uib-tooltip="{{setting.help}}" tooltip-placement="auto right">
+          <span class="icon fa-circle-thin fa-stack-2x"></span>
+          <span class="icon fa-info fa-stack-1x"></span>
+        </span>
+        <div ng-switch-when="mode" id="{{setting.name}}" class="form-inline">
+          <span ng-repeat="mode in ingestionMetricsCtl.modes">
+            <input
+               type="radio"
+               id="{{setting.name}}-{{mode.value}}"
+               name="{{setting.name}}"
+               value="{{mode.value}}"
+               ng-disabled="!ingestionMetricsCtl.canEdit"
+               ng-model="ingestionMetricsCtl.values[setting.name]">
+            <label for="{{setting.name}}-{{mode.value}}" class="margin-right-1">{{mode.label}}</label>
+          </span>
+        </div>
+        <textarea
+           ng-switch-when="patterns"
+           id="{{setting.name}}"
+           rows="4"
+           class="monospaced"
+           autocorrect="off"
+           spellcheck="false"
+           placeholder="Default.sales.*"
+           ng-disabled="!ingestionMetricsCtl.canEdit"
+           ng-model="ingestionMetricsCtl.values[setting.name]"></textarea>
+        <input
+           ng-switch-when="number"
+           id="{{setting.name}}"
+           type="number"
+           min="0"
+           required
+           class="input-small input-short-1"
+           ng-disabled="!ingestionMetricsCtl.canEdit"
+           ng-model="ingestionMetricsCtl.values[setting.name]">
+        <p class="desc setting-effect" id="{{setting.name}}-effect" ng-if="ingestionMetricsCtl.effectOf(setting)">
+          {{ingestionMetricsCtl.effectOf(setting)}}
+        </p>
+      </div>
+    </div>
+    <div class="formrow" ng-if="ingestionMetricsCtl.nodes" id="collection-metrics-nodes">
+      <label>Collections Reporting Now</label>
+      <div class="cbui-table">
+        <div class="cbui-table-header">
+          <span class="cbui-table-cell flex-grow-2">node</span>
+          <span class="cbui-table-cell">reporting</span>
+          <span class="cbui-table-cell">excluded</span>
+          <span class="cbui-table-cell">limit</span>
+        </div>
+        <section ng-repeat="node in ingestionMetricsCtl.nodes">
+          <div class="cbui-tablerow">
+            <span class="cbui-table-cell flex-grow-2 cursor-text">{{node.node}}</span>
+            <span class="cbui-table-cell">{{node.emitted}}</span>
+            <span class="cbui-table-cell" ng-class="{'orange-3': node.excluded > 0}">{{node.excluded}}</span>
+            <span class="cbui-table-cell">{{node.limit}}</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>

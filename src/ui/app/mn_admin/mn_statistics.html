@@ -347,8 +347,14 @@
             <span
                ng-if="!statisticsNewCtl.cbasItems.count"
                class="text-smaller grayblack-3 cbas-collection-picker-none">
-              No collections report per-collection metrics. Select them with
-              the ingestionCollectionMetrics setting.
+              No collections report per-collection metrics.
+              <span ng-if="rbac.cluster.settings.read">
+                Choose which do under Collection-level Metrics in
+                <a ui-sref="app.admin.settings.cluster" class="cbas-collection-picker-settings">Settings</a>.
+              </span>
+              <span ng-if="!rbac.cluster.settings.read">
+                Select them with the ingestionCollectionMetrics setting.
+              </span>
             </span>
             <span
                ng-if="statisticsNewCtl.cbasItems.excluded > 0"
