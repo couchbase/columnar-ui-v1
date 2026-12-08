@@ -307,8 +307,8 @@ export default [
   ['the ingestion target is not titled as a backlog', function () {
     // both lines read the same once a collection has caught up, which a
     // title saying "to ingest" makes look like work still outstanding
-    equal(describedAt(TO_INGEST).title, "Collection Source Items");
-    ok(/Collection Source Items/.test(describedAt(INGESTED).desc),
+    equal(describedAt(TO_INGEST).title, "Source Items");
+    ok(/Source Items/.test(describedAt(INGESTED).desc),
        'the ingested count names the target it counts up to');
   }],
 

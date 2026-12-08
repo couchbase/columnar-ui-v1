@@ -1491,42 +1491,42 @@ function get764CompatDesc() {
         "@items": {
           "cbas_ingestion_collection_records_total": {
             unit: "number/sec",
-            title: "Collection Ingest Rate",
+            title: "Ingest Rate",
             desc: "Records written to the collection per second, not counting deletions. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_dcp_freshness_lag_seconds": {
             unit: "second",
-            title: "Collection Freshness Lag",
+            title: "Freshness Lag",
             desc: "Seconds the collection's ingestion is behind its source, on the node furthest behind. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_collection_dcp_seqno_lag": {
             unit: "number",
-            title: "Collection Seqno Lag",
+            title: "Seqno Lag",
             desc: "Number of KV seqnos the collection's ingestion trails its source by, summed over the nodes; 0 when caught up. Not reported while the link is disconnected. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_ingestion_collection_items_ingested": {
             unit: "number",
-            title: "Collection Items Ingested",
-            desc: "Number of items the collection's ingestion has taken in, summed over the nodes. It counts up to Collection Source Items: the two meet when the collection has caught up. Only collections selected by the ingestionCollectionMetrics setting report it.",
+            title: "Items Ingested",
+            desc: "Number of items the collection's ingestion has taken in, summed over the nodes. It counts up to Source Items: the two meet when the collection has caught up. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_ingestion_collection_items_to_ingest": {
             unit: "number",
-            title: "Collection Source Items",
-            desc: "Item count of the collection's KV source, fixed when its ingestion started: the target Collection Items Ingested counts up to, not a backlog. Not reported while the item count is unknown. Only collections selected by the ingestionCollectionMetrics setting report it.",
+            title: "Source Items",
+            desc: "Item count of the collection's KV source, fixed when its ingestion started: the target Items Ingested counts up to, not a backlog. Not reported while the item count is unknown. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_collection_column_object_collapses_total": {
             unit: "number/sec",
-            title: "Collection Object Collapses",
+            title: "Object Collapses",
             desc: "Object fields per second in the collection's schema that flushes collapsed into a map, because their field names behave like keys (IDs, hashes, dates) rather than a fixed set. Counted per index partition. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_collection_column_columns": {
             unit: "number",
-            title: "Collection Columns",
+            title: "Max Columns",
             desc: "Most columns in the schema of any one of the collection's index partitions. A schema keeps every column it has ever had, so steady growth means new field names are still getting columns of their own. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
           "cbas_collection_column_schema_bytes": {
             unit: "bytes",
-            title: "Collection Schema Size",
+            title: "Max Schema Size",
             desc: "Largest schema, before compression, that any one of the collection's index partitions writes into every disk component. Only collections selected by the ingestionCollectionMetrics setting report it.",
           }
         }
