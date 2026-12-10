@@ -407,6 +407,7 @@ function mnUserRolesFactory($q, $http, mnPoolDefault, mnStoreService, mnStatisti
 
       mnStatisticsNewService.doAddPresetScenario();
 
+      profile.presetVersion = mnStatisticsNewService.presetVersion;
       profile.scenarios = mnStoreService.store("scenarios").share();
       profile.groups = mnStoreService.store("groups").share();
       profile.charts = mnStoreService.store("charts").share();
@@ -481,6 +482,13 @@ function mnUserRolesFactory($q, $http, mnPoolDefault, mnStoreService, mnStatisti
     profile.charts = profile.charts.concat(mnStoreService.store("charts").share());
   }
 
+  //the presets lead the dashboard list, as they do in a new profile
+  function prependPresetScenarios(profile) {
+    profile.scenarios = mnStoreService.store("scenarios").share().concat(profile.scenarios);
+    profile.groups = mnStoreService.store("groups").share().concat(profile.groups);
+    profile.charts = mnStoreService.store("charts").share().concat(profile.charts);
+  }
+
   function createPresetScenarios() {
     mnStoreService.createStore("scenarios", {keyPath: "id"});
     mnStoreService.createStore("groups", {keyPath: "id"});
@@ -530,6 +538,17 @@ function mnUserRolesFactory($q, $http, mnPoolDefault, mnStoreService, mnStatisti
             charts: profile.charts
           }).then(getUserProfile);
         }
+        if (!(profile.presetVersion >= mnStatisticsNewService.presetVersion)) {
+          //the preset dashboards changed since this profile was saved: replace
+          //them, and keep the user's own, which share nothing with them. Never
+          //go back: a page still running an older console, left open across
+          //an upgrade, would otherwise swap them back and forth with a new one
+          remove65PresetScenarios(profile);
+          createPresetScenarios();
+          prependPresetScenarios(profile);
+          profile.presetVersion = mnStatisticsNewService.presetVersion;
+          return putUserProfile(profile).then(getUserProfile);
+        }
         mnStoreService.createStore("scenarios", {keyPath: "id", fill: profile.scenarios});
         mnStoreService.createStore("groups", {keyPath: "id", fill: profile.groups});
         mnStoreService.createStore("charts", {keyPath: "id", fill: profile.charts});
@@ -540,6 +559,7 @@ function mnUserRolesFactory($q, $http, mnPoolDefault, mnStoreService, mnStatisti
 
         return putUserProfile({
           version: poolDefault.versions["65"],
+          presetVersion: mnStatisticsNewService.presetVersion,
           scenarios: mnStoreService.store("scenarios").share(),
           groups: mnStoreService.store("groups").share(),
           charts: mnStoreService.store("charts").share()

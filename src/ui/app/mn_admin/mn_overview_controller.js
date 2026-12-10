@@ -80,13 +80,13 @@ function mnOverviewConfig($stateProvider, $transitionsProvider) {
         (params.scenario && (scenarios.find(item => item.id == params.scenario) || {}).id) ||
         (scenarios.find(item =>
                         (item.uiid == "mn-cluster-overview") ||
-                        (item.name == "Cluster Overview")) || {}).id ||
+                        (item.name == "Overview")) || {}).id ||
         mnStoreService.store("scenarios").last().id;
 
       if (!original.openedGroups.length) {
         params.openedGroups = groups
-          .filter(g => g.uiid && ((g.uiid == "mn-cluster-overview-group") ||
-                                  (g.uiid == "mn-all-services-data-group"))).map(g => g.id);
+          .filter(g => ["mn-cluster-overview-group", "mn-node-overview-group",
+                        "mn-service-details-group"].includes(g.uiid)).map(g => g.id);
       }
 
 

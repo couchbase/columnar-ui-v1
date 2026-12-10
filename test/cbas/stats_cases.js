@@ -25,6 +25,11 @@ import builderTemplate from "/ui/app/mn_admin/mn_statistics_chart_builder.html";
 import {mnStatisticsNewChartBuilderController, mnFormatStatsSections}
   from "/ui/app/mn_admin/mn_statistics_chart_builder_controller.js";
 
+import uiRouter from "@uirouter/angularjs";
+import mnPermissions from "/ui/app/components/mn_permissions.js";
+// registers the 'mnUserRolesService' module, which keeps the user's dashboards
+import "/ui/app/mn_admin/mn_user_roles_service.js";
+
 import {makeHttp} from "./stubs.js";
 import {ok, equal} from "./assert.js";
 
@@ -680,7 +685,7 @@ export default [
     equal(labels.bucket, undefined);
   }],
 
-  ['Ingestion holds the per-link charts, Kafka included, and Service Overview keeps the totals', function () {
+  ['Ingestion holds the per-link charts, Kafka included, and both have the totals', function () {
     var groups = presetGroups();
     var stats = function (name) {
       return groups[name].reduce(function (acc, chart) {
@@ -694,22 +699,23 @@ export default [
      });
     ["@cbas-.cbas_incoming_records_total",
      "@cbas-.cbas_failed_to_parse_records_total"].forEach(function (path) {
-       ok(stats("Service Overview").indexOf(path) >= 0, "Service Overview still has " + path);
+       ok(stats("Cluster Overview").indexOf(path) >= 0, "Cluster Overview still has " + path);
      });
     equal(groups["Kafka Links"], undefined, 'no separate Kafka group');
   }],
 
   // --------------------------------------------------------- MB-75717 groups
 
-  ['every preset Analytics chart names a stat the description has', function () {
+  ['every preset chart names a stat the description has', function () {
     // a chart whose stat is not described is dropped when the query is built,
-    // and shows nothing: how Heap Used and the I/O rates went dark
+    // and shows nothing: how Heap Used and the I/O rates went dark, and how
+    // CPU and RAM did under their 6.5 names, which only Reset upgraded
     var groups = presetGroups();
     var checked = 0;
     Object.keys(groups).forEach(function (name) {
       groups[name].forEach(function (chart) {
         Object.keys(chart.stats).forEach(function (path) {
-          if (!/^@cbas|cbas$/.test(path)) {
+          if (!/^@cbas|^@system|cbas$/.test(path)) {
             return;
           }
           ok(describedAt(path), name + ': ' + path + ' is not in the 7.6.4 description');
@@ -722,10 +728,9 @@ export default [
 
   ['the preset has a group for each area of the service', function () {
     var groups = presetGroups();
-    ["Service Overview",
-     "Requests", "Ingestion", "External Data",
+    ["Cluster Overview", "Node Overview",
+     "Requests", "Jobs and Memory", "Ingestion", "External Data",
      "Collections", "Storage",
-     "Memory and Admission",
      "Blob Storage"].forEach(function (name) {
       ok(groups[name] && groups[name].length, name + ' is in the preset');
     });
@@ -735,25 +740,30 @@ export default [
     });
   }],
 
-  ['the service state leads the Service Overview group, and has no group of its own', function () {
+  ['the service state leads the Cluster Overview group', function () {
     var groups = presetGroups();
-    var first = groups["Service Overview"].slice(0, 2).map(function (chart) {
+    var first = groups["Cluster Overview"].slice(0, 2).map(function (chart) {
       return Object.keys(chart.stats).join();
     });
     equal(JSON.stringify(first),
           JSON.stringify(["@cbas.cbas_cluster_state_active",
                           "@cbas.cbas_cluster_state_transitions_total"]));
-    equal(groups["Cluster"], undefined);
   }],
 
-  ['the node charts follow the service state, and have no group of their own', function () {
+  ['Cluster Overview charts the whole cluster, and Node Overview each node', function () {
     var groups = presetGroups();
-    var stats = groups["Service Overview"].slice(2, 5).map(function (chart) {
-      return Object.keys(chart.stats).join();
+    groups["Cluster Overview"].forEach(function (chart) {
+      ok(!chart.specificStat, Object.keys(chart.stats).join() + ' is one line for the cluster');
     });
-    equal(JSON.stringify(stats),
-          JSON.stringify(["@system.cpu_utilization_rate", "@system.mem_actual_free",
-                          "@system.swap_used"]));
+    groups["Node Overview"].forEach(function (chart) {
+      equal(Object.keys(chart.stats).length, 1);
+      ok(chart.specificStat, Object.keys(chart.stats)[0] + ' is a line per node');
+    });
+    equal(JSON.stringify(groups["Node Overview"].map(function (chart) {
+      return Object.keys(chart.stats)[0];
+    })), JSON.stringify(["@system.sys_cpu_utilization_rate", "@system.sys_mem_actual_free",
+                         "@system.sys_swap_used", "@cbas.cbas_heap_memory_used_bytes", "@cbas.cbas_system_load_average",
+                         "@cbas.cbas_disk_used_bytes", "@cbas.cbas_pending_merge_ops"]));
     equal(groups["Node Resources"], undefined);
     // :8091 REST traffic says little about a service its clients reach elsewhere
     Object.keys(groups).forEach(function (name) {
@@ -763,14 +773,135 @@ export default [
     });
   }],
 
-  ['the group that opens by default is Service Overview', function () {
-    // the dashboard route opens the group carrying this uiid
-    equal(presetGroupRecords()["Service Overview"].uiid, "mn-cluster-overview-group");
+  ['the preset is two dashboards: Overview, then Service Details', function () {
+    var store = presetStoreOf();
+    var scenarios = store.store("scenarios").share();
+    equal(JSON.stringify(scenarios.map(function (one) { return one.name; })),
+          JSON.stringify(["Overview", "Service Details"]));
+    // the dashboard route opens the scenario carrying this uiid
+    equal(scenarios[0].uiid, "mn-cluster-overview");
+    var groupNames = function (scenario) {
+      return scenario.groups.map(function (id) { return store.store("groups").get(id).name; });
+    };
+    equal(JSON.stringify(groupNames(scenarios[0])),
+          JSON.stringify(["Cluster Overview", "Node Overview"]));
+    equal(JSON.stringify(groupNames(scenarios[1])),
+          JSON.stringify(["Requests", "Jobs and Memory", "Ingestion", "External Data",
+                          "Collections", "Storage", "Blob Storage"]));
+    scenarios.forEach(function (one) { ok(one.preset, one.name + ' is a preset'); });
+  }],
+
+  ['Service Details has each Overview chart of an area in that area, once', function () {
+    // each section of Service Details is complete: what Overview shows of an
+    // area, drawn the same way, is in its section too. The cluster state and
+    // the machines' resources are Overview's alone, as the server keeps Node
+    // Resources out of All Services
+    var store = presetStoreOf();
+    var scenarios = store.store("scenarios").share();
+    var chartsOf = function (scenario) {
+      return scenario.groups.reduce(function (acc, groupID) {
+        var group = store.store("groups").get(groupID);
+        return acc.concat(group.charts.map(function (chartID) {
+          var chart = store.store("charts").get(chartID);
+          return {group: group.name,
+                  key: Object.keys(chart.stats).sort().join() + (chart.specificStat ? ' per node' : ' total')};
+        }));
+      }, []);
+    };
+    var seen = {};
+    chartsOf(scenarios[1]).forEach(function (one) {
+      ok(!seen[one.key], one.key + ' is in ' + one.group + ' and ' + seen[one.key]);
+      seen[one.key] = one.group;
+    });
+    var overviewOnly = /cbas_cluster_state_|^@system\.sys_|cbas_system_load_average/;
+    var overview = chartsOf(scenarios[0]);
+    equal(overview.length, 19);
+    equal(overview.filter(function (one) { return overviewOnly.test(one.key); }).length, 6);
+    overview.forEach(function (one) {
+      if (overviewOnly.test(one.key)) {
+        ok(!seen[one.key], one.key + ' is Overview\'s alone, but is in ' + seen[one.key]);
+      } else {
+        ok(seen[one.key], one.group + ' chart ' + one.key + ' is not in Service Details');
+      }
+    });
+  }],
+
+  ['the groups that open by default are the overviews and Requests', function () {
+    // the dashboard route opens the groups carrying these uiids
+    var groups = presetGroupRecords();
+    equal(groups["Cluster Overview"].uiid, "mn-cluster-overview-group");
+    equal(groups["Node Overview"].uiid, "mn-node-overview-group");
+    equal(groups["Requests"].uiid, "mn-service-details-group");
+    ["Jobs and Memory", "Ingestion", "External Data", "Collections", "Storage",
+     "Blob Storage"].forEach(function (name) {
+      equal(groups[name].uiid, undefined, name + ' opens collapsed');
+    });
+  }],
+
+  ['a profile with the old preset gets the new one, and keeps the user\'s own', function () {
+    var env = makeProfileEnv({
+      version: 0x76000,
+      scenarios: [{id: "old", name: "Cluster Overview", preset: true, groups: ["oldg"]},
+                  {id: "mine", name: "Mine", groups: ["myg"]}],
+      groups: [{id: "oldg", name: "Service Overview", preset: true, charts: ["oldc"]},
+               {id: "myg", name: "My Group", charts: ["myc"]}],
+      charts: [{id: "oldc", preset: true, stats: {"@cbas.cbas_thread_count": true}},
+               {id: "myc", stats: {"@cbas.cbas_gc_time_seconds_total": true}}]
+    });
+    var settled = env.settle(env.service.getUserProfile());
+    ok(!settled.error, 'loads: ' + settled.error);
+    var saved = env.saved();
+    equal(saved.presetVersion, env.stats.presetVersion);
+    equal(saved.version, 0x76000, 'the stat-name version is left alone');
+    equal(JSON.stringify(saved.scenarios.map(function (one) { return one.name; })),
+          JSON.stringify(["Overview", "Service Details", "Mine"]));
+    ok(!saved.groups.some(function (one) { return one.id == "oldg"; }), 'the old group is gone');
+    ok(!saved.charts.some(function (one) { return one.id == "oldc"; }), 'the old chart is gone');
+    ok(saved.groups.some(function (one) { return one.id == "myg"; }), 'the user\'s group is kept');
+    ok(saved.charts.some(function (one) { return one.id == "myc"; }), 'the user\'s chart is kept');
+    equal(env.puts(), 1);
+  }],
+
+  ['a profile with the current preset is not rewritten', function () {
+    var env = makeProfileEnv(null);
+    env.settle(env.service.getUserProfile());
+    var puts = env.puts();
+    ok(puts >= 1, 'a new profile is saved');
+    equal(env.saved().presetVersion, env.stats.presetVersion, 'saved with the preset version');
+    env.settle(env.service.getUserProfile());
+    equal(env.puts(), puts, 'loading it again writes nothing');
+  }],
+
+  ['a profile saved by a newer console is left alone', function () {
+    // an older page left open across an upgrade polls the profile too
+    var env = makeProfileEnv({version: 0x76000, presetVersion: 1e6,
+                              scenarios: [{id: "newer", name: "Newer", preset: true, groups: []}],
+                              groups: [], charts: []});
+    var settled = env.settle(env.service.getUserProfile());
+    ok(!settled.error, 'loads: ' + settled.error);
+    equal(env.puts(), 0);
+    equal(env.saved().scenarios[0].id, "newer");
+  }],
+
+  ['Reset saves the preset version', function () {
+    // the page has loaded the profile before its Reset button can be pressed
+    var env = makeProfileEnv(null);
+    env.settle(env.service.getUserProfile());
+    var puts = env.puts();
+    var settled = env.settle(env.service.resetDashboard());
+    ok(!settled.error, 'resets: ' + settled.error);
+    equal(env.puts(), puts + 1);
+    equal(env.saved().presetVersion, env.stats.presetVersion);
+    equal(JSON.stringify(env.saved().scenarios.map(function (one) { return one.name; })),
+          JSON.stringify(["Overview", "Service Details"]));
   }],
 
   ['the charts that showed nothing point at metrics the service exports', function () {
-    var stats = presetGroups()["Service Overview"].reduce(function (acc, chart) {
-      return acc.concat(Object.keys(chart.stats));
+    var groups = presetGroups();
+    var stats = Object.keys(groups).reduce(function (acc, name) {
+      return groups[name].reduce(function (acc, chart) {
+        return acc.concat(Object.keys(chart.stats));
+      }, acc);
     }, []);
     ["@cbas.cbas_heap_used", "@cbas.cbas_io_reads", "@cbas.cbas_io_writes",
      "@cbas-.cbas/failed_at_parser_records_count_total",
@@ -1029,6 +1160,63 @@ function packOne(stat, node) {
     items: {},
     specificStat: false
   })[0];
+}
+
+// The stores after the preset is added, as a new profile has them.
+function presetStoreOf() {
+  var env = makeEnv();
+  var store = env.injector.get('mnStoreService');
+  ["scenarios", "groups", "charts"].forEach(function (name) {
+    store.createStore(name, {keyPath: "id"});
+  });
+  env.service.doAddPresetScenario();
+  return store;
+}
+
+// mnUserRolesService over a profile endpoint that keeps what is PUT; null
+// for a user with no profile yet. The cluster reports no compat level, so
+// none of the stat-name upgrades runs.
+function makeProfileEnv(profile) {
+  var stored = profile && JSON.stringify(profile);
+  var puts = 0;
+  var moduleName = 'statsProfileEnv' + (counter += 1);
+  angular.module(moduleName, [])
+    .config(['$provide', function ($provide) {
+      $provide.value('$rootElement', angular.element(document.createElement('div')));
+      $provide.factory('$http', ['$q', function ($q) {
+        return makeHttp($q, {handler: function (config) {
+          if (config.url != "/settings/rbac/profiles/@self") {
+            return undefined;
+          }
+          if (config.method == "PUT") {
+            puts += 1;
+            stored = config.data;
+            return $q.resolve({data: {}});
+          }
+          return stored ? $q.resolve({data: JSON.parse(stored)}) :
+            $q.reject({status: 404});
+        }});
+      }]);
+      $provide.factory('mnPoolDefault', ['$q', function ($q) {
+        var poolDefault = {compat: {}, versions: {"65": 0x65000}};
+        return {export: {compat: {}}, get: function () { return $q.resolve(poolDefault); }};
+      }]);
+    }]);
+  var injector = angular.injector(['ng', uiRouter, mnPermissions, 'mnUserRolesService', moduleName]);
+  var $rootScope = injector.get('$rootScope');
+  return {
+    service: injector.get('mnUserRolesService'),
+    stats: injector.get('mnStatisticsNewService'),
+    saved: function () { return JSON.parse(stored); },
+    puts: function () { return puts; },
+    settle: function (promise) {
+      var settled = {};
+      promise.then(function (value) { settled.value = value; },
+                   function (error) { settled.error = error; });
+      $rootScope.$digest();
+      return settled;
+    }
+  };
 }
 
 // The preset group records by name.
