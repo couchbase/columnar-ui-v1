@@ -136,7 +136,7 @@ class MnSecurityAuditItemComponent extends MnLifeCycleHooksToStream {
     case "auditd":
       return "Audit";
     case "ns_server":
-      return "REST API";
+      return "Cluster Management";
     case "n1ql":
       return "Query and Index Service";
     case "eventing":

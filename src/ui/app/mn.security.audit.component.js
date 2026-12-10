@@ -26,6 +26,17 @@ import template from "./mn.security.audit.html";
 
 export {MnSecurityAuditComponent};
 
+// MB-67695: ns_server's descriptor file is shared with Couchbase Server, and
+// these of its events belong to the data service and its buckets, which this
+// product does not have: documents, buckets and sample loading, compaction,
+// index and query settings, scopes and collections, serverless settings.
+// They are only hidden from this page; the server still lists them, and their
+// settings are kept as they are (see prepareAuditDataForSending).
+const HIDDEN_AUDIT_EVENT_IDS = new Set([
+  8201, 8202, 8203, 8204, 8205, 8225, 8231, 8241, 8242, 8243, 8255,
+  8259, 8260, 8261, 8262, 8263, 8270, 8271
+]);
+
 class MnSecurityAuditComponent extends MnLifeCycleHooksToStream {
   static get annotations() { return [
     new Component({
@@ -169,7 +180,8 @@ class MnSecurityAuditComponent extends MnLifeCycleHooksToStream {
 
     if (compatVersion55 && isEnterprise) {
       if (value.descriptors) {
-        result.disabled = [];
+        // a hidden event has no control, so carry over whether it was disabled
+        result.disabled = this.hiddenDisabledIds ? this.hiddenDisabledIds.slice() : [];
         Object.keys(value.descriptors).forEach(function(key) {
           Object.keys(value.descriptors[key]).forEach(function (id) {
             !value.descriptors[key][id] && result.disabled.push(id);
@@ -228,7 +240,9 @@ class MnSecurityAuditComponent extends MnLifeCycleHooksToStream {
     if (data[2]) {
       Array.prototype.push.apply(data[0], data[2]);
     }
-    return data[0].reduce(function (acc, item) {
+    this.hiddenDisabledIds = Object.keys(data[1])
+      .filter(id => HIDDEN_AUDIT_EVENT_IDS.has(Number(id)));
+    return data[0].filter(item => !HIDDEN_AUDIT_EVENT_IDS.has(item.id)).reduce(function (acc, item) {
       acc[item.module] = acc[item.module] || [];
       item.value = !data[1][item.id];
       acc[item.module].push(item);

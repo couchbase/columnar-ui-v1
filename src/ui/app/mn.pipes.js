@@ -425,8 +425,10 @@ class MnFilterColumnar {
     new Pipe({name: "mnFilterColumnar"})
   ]}
 
-  transform(services) {    
-    return services.filter(service => (service === "analytics" || service === "ns_server" || service === "auditd"));
+  // the modules this product has, in the order the audit page lists them
+  transform(services) {
+    const shown = ["analytics", "ns_server", "auditd"];
+    return shown.filter(service => services.includes(service));
   }
 }
 
