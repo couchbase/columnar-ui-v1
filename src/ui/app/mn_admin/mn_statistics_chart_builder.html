@@ -70,67 +70,24 @@ licenses/APL2.txt.
         </div>
       </div>
 
-      <div class="row pills margin-bottom-half">
+      <div class="row flex-left pills margin-bottom-half">
         <a ng-repeat="name in builderCtl.tabs"
-           ng-if="((name !== '@eventing') && (name !== '@cbas')) || poolDefault.isEnterprise"
+           ng-if="(name !== '@cbas') || poolDefault.isEnterprise"
            ng-class="{selected: builderCtl.tab == name}"
            ng-click="builderCtl.selectTab(name)"
            class="margin-right-half">
-          {{name | mnFormatStatsSections | mnFormatServices}}
+          {{builderCtl.tabLabel(name)}}
         </a>
       </div>
 
-      <div
-         class="row margin-bottom-half"
-         ng-if="builderCtl.tab == '@kv'">
-        <div
-           class="checkbox-filter"
-           ng-repeat="(name, _) in builderCtl.kvGroups"
-           ng-class="{selected : builderCtl.selectedKVFilters[name]}">
-          <input
-             id="kv-filter-{{builderCtl.tab + '.' + name}}"
-             type="checkbox"
-             ng-model="builderCtl.selectedKVFilters[name]">
-          <label
-             for="kv-filter-{{builderCtl.tab + '.' + name}}"
-             class="initialcaps">
-            {{name}}
-          </label>
-        </div>
-      </div>
       <!-- list of selectable stats ---------------------------------------------- -->
       <div class="scrolling-wrapper">
         <div class="margin-bottom-1-5 margin-right-half columns-3">
-          <!-- bucket KV stats ------------------------------------------------------- -->
-          <div ng-if="builderCtl.tab == '@kv'">
-            <div ng-repeat="(name1, group) in builderCtl.kvGroups">
-              <div ng-repeat="name in group"
-                 ng-style="{opacity: builderCtl.maybeDisableField('@kv-.' + name) ? '0.3' : '1'}"
-                 ng-if="builderCtl.selectedKVFilters[name1] &&
-                              builderCtl.statsDesc['@kv-'][name].desc">
-                <input
-                   id="stat-{{'@kv-.' + name}}-checkbox"
-                   type="checkbox"
-                   ng-change="builderCtl.onStatChecked('@kv-.' + name)"
-                   ng-disabled="builderCtl.maybeDisableField('@kv-.' + name)"
-                   ng-model="builderCtl.newChart.stats['@kv-.' + name]">
-                <label
-                   for="stat-{{'@kv-.' + name}}-checkbox"
-                   uib-tooltip="{{builderCtl.statsDesc['@kv-'][name].desc}}"
-                   tooltip-placement="auto top"
-                   tooltip-trigger="mouseenter"
-                   tooltip-append-to-body="true"
-                   tooltip-popup-delay="500">
-                  {{::builderCtl.statsDesc["@kv-"][name].title}}
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <!-- bucket XDCR/VIEWS/INDEXES...(items) stats ----------------------------- -->
+          <!-- per-collection stats, narrowed by the group's collection picker ------ -->
           <div
              ng-repeat="(name, stat) in builderCtl.statsDesc[builderCtl.tab + '-']['@items']"
-             ng-if="stat.desc"
+             ng-if="stat.desc && builderCtl.isOffered(
+                    builderCtl.tab + '-' + '.' + '@items' + '.' + name)"
              ng-style="{opacity: builderCtl.maybeDisableField(
                         builderCtl.tab + '-' + '.' + '@items' + '.' + name) ? '0.3' : '1'}">
             <input
@@ -149,7 +106,7 @@ licenses/APL2.txt.
                tooltip-trigger="mouseenter"
                tooltip-append-to-body="true"
                tooltip-popup-delay="500">
-              {{::stat.title}} (per item)
+              {{::stat.title}} (per collection)
             </label>
           </div>
 
@@ -157,7 +114,8 @@ licenses/APL2.txt.
           <div ng-if="builderCtl.statsDesc[builderCtl.tab] && builderCtl.tab !== '@kv'">
             <div
                ng-repeat="(name, stat) in builderCtl.statsDesc[builderCtl.tab]"
-               ng-if="stat.desc && (name !== '@items')"
+               ng-if="stat.desc && (name !== '@items') &&
+                      builderCtl.isOffered(builderCtl.tab + '.' + name)"
                ng-style="{opacity: builderCtl.maybeDisableField(
                           builderCtl.tab + '.' + name) ? '0.3' : '1'}">
               <input
@@ -180,7 +138,8 @@ licenses/APL2.txt.
             <!-- <\!-- services specific stats ----------------------------------------------- -\-> -->
             <div
                ng-repeat="(name, stat) in builderCtl.statsDesc[builderCtl.tab + '-']"
-               ng-if="stat && (name !== '@items')"
+               ng-if="stat && (name !== '@items') &&
+                      builderCtl.isOffered(builderCtl.tab + '-' + '.' + name)"
                ng-style="{opacity: builderCtl.maybeDisableField(
                           builderCtl.tab + '-' + '.' + name) ? '0.3' : '1'}">
               <input

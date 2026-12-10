@@ -64,6 +64,15 @@ var mapping71to76 = {
   "@cbas-.cbas_failed_to_parse_records_count": "@cbas-.cbas_failed_to_parse_records_total",
 };
 
+//What the chart builder no longer offers, because the service stopped
+//emitting the metric behind it: the names 7.6 replaced, and the
+//since-connect counters that went with them. A saved chart that uses one
+//still loads; it just has no data.
+var retiredStats = Object.keys(mapping71to76).concat([
+  "@cbas-.cbas_incoming_records_count_total",
+  "@cbas-.cbas_failed_to_parse_records_count_total"
+]);
+
 
 var compat70Combined = propertiesToArray(compat65.stats)
     .concat(propertiesToArray(compat70.stats))
@@ -524,6 +533,9 @@ let service = {
   },
   maybeGetLabelOperator: function (statNamePlusLabelName) {
     return labelOperators[statNamePlusLabelName];
+  },
+  isRetiredStat: function (descPath) {
+    return retiredStats.includes(descPath);
   },
   encodeCbasCollectionItem: encodeCbasCollectionItem,
   decodeCbasCollectionItem: decodeCbasCollectionItem,

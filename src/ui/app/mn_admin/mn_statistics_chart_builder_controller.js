@@ -9,6 +9,7 @@ licenses/APL2.txt.
 */
 
 import _ from "lodash"
+import mnStatisticsDescription from "./mn_statistics_description.js";
 
 export {mnFormatStatsSections, mnStatisticsNewChartBuilderController}
 
@@ -40,7 +41,9 @@ function mnStatisticsNewChartBuilderController($rootScope, mnStatisticsNewServic
   vm.units = {};
   vm.breadcrumbs = {};
   vm.showInPopup = false;
-  vm.tabs = ["@system", "@kv", "@index", "@query", "@fts", "@cbas", "@eventing", "@xdcr"];
+  //the services this product runs; the description module still carries
+  //the others, from the server UI it was forked from
+  vm.tabs = ["@system", "@cbas"];
 
   vm.statIsNotSupported = [];
   vm.onStatChecked = onStatChecked;
@@ -49,25 +52,29 @@ function mnStatisticsNewChartBuilderController($rootScope, mnStatisticsNewServic
   vm.filterStats = filterStats;
   vm.selectTab = selectTab;
   vm.statsDesc = mnStatisticsDescriptionService.getStats();
-  vm.kvGroups = mnStatisticsDescriptionService.getKvGroups();
   vm.getSelectedStats = getSelectedStats;
   vm.getSelectedStatsLength = getSelectedStatsLength;
-  vm.formatGroupLabel = formatGroupLabel;
   vm.filterGroupName = filterGroupName;
+  vm.isOffered = isOffered;
+  vm.tabLabel = tabLabel;
 
-  vm.selectedKVFilters = {};
   var selectedByNodeStats = {};
   var selectedStats = {};
 
   activate();
 
-  function formatGroupLabel(service) {
-    switch (service) {
-    case "@index": return "Indexes";
-    case "@xdcr": return "Replications";
-    case "@kv": return "Views";
-    default: return "Items";
-    }
+  //the whole console is the product, so the service's own tab is not named
+  //after it
+  function tabLabel(name) {
+    return name === "@cbas" ? "Service" :
+      mnFormatServicesFilter(mnFormatStatsSectionsFilter(name));
+  }
+
+  //a retired stat is offered only to the chart that already has it, so that
+  //it can be unchecked
+  function isOffered(descPath) {
+    return !mnStatisticsDescription.isRetiredStat(descPath) ||
+      !!vm.newChart.stats[descPath];
   }
 
   function selectTab(name) {
@@ -195,18 +202,8 @@ function mnStatisticsNewChartBuilderController($rootScope, mnStatisticsNewServic
       }).sort(function(a, b) {
         return vm.tabs.indexOf(a) - vm.tabs.indexOf(b);
       })[0];
-
-      vm.selectedKVFilters = Object.keys(chart.stats).filter(function (stat) {
-        return stat.includes("@kv") && !stat.includes("@items");
-      }).reduce(function (acc, kvStat) {
-        Object.keys(vm.kvGroups).forEach(function (kvFilter) {
-          if (vm.kvGroups[kvFilter].includes(kvStat.split(".")[1])) {
-            acc[kvFilter] = true;
-          }
-        });
-        return acc;
-      }, {});
-    } else {
+    }
+    if (!vm.tabs.includes(vm.tab)) {
       vm.tab = vm.tabs[0];
     }
   }

@@ -21,6 +21,9 @@ import statsDesc from "/ui/app/mn_admin/mn_statistics_description.js";
 import mnStatisticsNewService from "/ui/app/mn_admin/mn_statistics_service.js";
 import chartTemplate from "/ui/app/mn_admin/mn_statistics_chart_directive.html";
 import statisticsTemplate from "/ui/app/mn_admin/mn_statistics.html";
+import builderTemplate from "/ui/app/mn_admin/mn_statistics_chart_builder.html";
+import {mnStatisticsNewChartBuilderController, mnFormatStatsSections}
+  from "/ui/app/mn_admin/mn_statistics_chart_builder_controller.js";
 
 import {makeHttp} from "./stubs.js";
 import {ok, equal} from "./assert.js";
@@ -149,6 +152,92 @@ export default [
         }
         equal(value, html, 'the tooltip shows the description as written');
       });
+  }],
+
+  // ------------------------------------------------------ custom dashboards
+
+  ['a dashboard can be chosen, made, reset and given groups', function () {
+    var live = liveMarkup(statisticsTemplate);
+    ok(/ng-controller="mnScenarioDialogController as scenarioCtrl"/.test(live),
+       'the dashboard picker is on the page');
+    ok(/placeholder="new dashboard\.\.\."/.test(live), 'a dashboard can be made');
+    ok(/ng-click="statisticsNewCtl\.resetDashboardConfiguration\(\);"/.test(live),
+       'the dashboards can be reset');
+    ok(/title="add chart group"/.test(live), 'a group can be added');
+  }],
+
+  ['making a dashboard does not need a bucket', function () {
+    // the service ingests from links, so a cluster may have no bucket at all
+    ok(!/rbac\.bucketNames/.test(liveMarkup(statisticsTemplate)),
+       'nothing on the page waits on a bucket');
+  }],
+
+  ['a dashboard started from the preset is the user\'s to add charts to', function () {
+    var env = makeEnv();
+    var store = presetStore(env);
+    var preset = store.store("scenarios").share()[0];
+    env.service.copyScenario({name: "mine", desc: "", groups: []}, preset);
+    var copy = store.store("scenarios").last();
+    equal(copy.name, "mine");
+    ok(!copy.preset, 'the copy is not a preset');
+    equal(copy.groups.length, preset.groups.length, 'every group is copied');
+    copy.groups.forEach(function (id) {
+      var group = store.store("groups").get(id);
+      ok(!group.preset, group.name + ' is not a preset');
+      ok(preset.groups.indexOf(id) < 0, group.name + ' is a new group');
+      group.charts.forEach(function (chartID) {
+        ok(!store.store("charts").get(chartID).preset, 'a chart of ' + group.name);
+      });
+    });
+    ok(/ng-show="!statisticsNewCtl\.getSelectedScenario\(\)\.preset"[\s\S]{0,600}Add a Chart/
+         .test(liveMarkup(statisticsTemplate)),
+       'Add a Chart shows on any dashboard but a preset');
+  }],
+
+  ['the chart builder offers System and Analytics, and no other service', function () {
+    var builder = makeBuilder();
+    equal(JSON.stringify(builder.tabs), '["@system","@cbas"]');
+    equal(builder.tab, "@system", 'a new chart starts on System');
+    equal(builder.tabLabel("@system"), "System");
+    equal(builder.tabLabel("@cbas"), "Service", 'the service tab is not named for the product');
+    ok(!/kvGroups|selectedKVFilters/.test(builderTemplate), 'no Data filters');
+  }],
+
+  ['a chart of a service no longer offered opens on System', function () {
+    var builder = makeBuilder({stats: {"@kv-.ops": true}, size: "small",
+                               specificStat: true, id: 1});
+    equal(builder.tab, "@system");
+  }],
+
+  ['the chart builder leaves out stats the service no longer emits', function () {
+    var builder = makeBuilder();
+    RETIRED.forEach(function (path) {
+      ok(describedAt(path), path + ' is still described, so a saved chart loads');
+      ok(!builder.isOffered(path), path + ' is offered');
+    });
+    ["@cbas.cbas_disk_used_bytes", "@cbas.cbas_gc_time_seconds_total",
+     "@cbas-.cbas_incoming_records_total", "@cbas-.cbas_failed_to_parse_records_total",
+     RECORDS, "@system.sys_cpu_utilization_rate"].forEach(function (path) {
+      ok(builder.isOffered(path), path + ' is not offered');
+    });
+  }],
+
+  ['a chart that has a retired stat can still uncheck it', function () {
+    var builder = makeBuilder({stats: {"@cbas.cbas_gc_time_milliseconds_total": true},
+                               size: "small", specificStat: true, id: 1});
+    ok(builder.isOffered("@cbas.cbas_gc_time_milliseconds_total"));
+    equal(builder.tab, "@cbas");
+  }],
+
+  ['only the stats whose metrics are gone are retired', function () {
+    var retired = describedPaths(statsDesc["7.6.4"].stats, "")
+        .filter(statsDesc.isRetiredStat);
+    equal(JSON.stringify(retired.sort()), JSON.stringify(RETIRED.slice().sort()));
+  }],
+
+  ['per-collection stats are offered as such', function () {
+    ok(/\(per collection\)/.test(builderTemplate), 'labelled per collection');
+    ok(!/\(per item\)/.test(builderTemplate), 'not per item');
   }],
 
   // ---------------------------------------------------------- label mapping
@@ -856,6 +945,49 @@ export default [
     equal(packOne("@cbas.cbas_dcp_seqno_lag").nodesAggregation, "sum");
   }]
 ];
+
+// The stats the chart builder must not offer: their metrics are gone.
+const RETIRED = [
+  "@cbas.cbas_gc_time_milliseconds_total",
+  "@cbas.cbas_disk_used_bytes_total",
+  "@cbas-.cbas_incoming_records_count",
+  "@cbas-.cbas_failed_to_parse_records_count",
+  "@cbas-.cbas_incoming_records_count_total",
+  "@cbas-.cbas_failed_to_parse_records_count_total"
+];
+
+// Markup as rendered: this fork disables a control by commenting it out.
+function liveMarkup(html) {
+  return html.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+// A store holding the preset dashboard, as a first visit leaves it.
+function presetStore(env) {
+  var store = env.injector.get('mnStoreService');
+  ["scenarios", "groups", "charts"].forEach(function (name) {
+    store.createStore(name, {keyPath: "id"});
+  });
+  env.service.doAddPresetScenario();
+  return store;
+}
+
+// The chart builder's controller, for a new chart or for editing one.
+function makeBuilder(chart) {
+  var env = makeEnv();
+  var store = presetStore(env);
+  var scenario = store.store("scenarios").share()[0];
+  var group = store.store("groups").get(scenario.groups[0]);
+  return env.injector.get('$controller')(mnStatisticsNewChartBuilderController, {
+    $scope: env.injector.get('$rootScope').$new(),
+    chart: chart,
+    group: group,
+    scenario: scenario,
+    $uibModalInstance: {close: function () {}},
+    mnFormatStatsSectionsFilter: mnFormatStatsSections(),
+    mnFormatServicesFilter: function (name) { return name; },
+    mnUserRolesService: {saveDashboard: function () { return env.$q.resolve(); }}
+  });
+}
 
 // Every stat path under a description tree, as "@section.name".
 function describedPaths(tree, prefix) {
