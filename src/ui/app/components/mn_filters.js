@@ -743,7 +743,11 @@ function mnPrettyVersion(parseVersionFilter) {
     // Example default result: "Operational Insights 1.8.0-7 build 7"
     // Example full result: "Operational Insights 1.8.0-7 build 7-g35c9cdd"
     var suffix = "";
-    if (full && a[2]) {
+    // The version is "<release>-<build>-<product suffix>" (for example
+    // "3.1.0-1168-operational_insights"), so a[2] is only a build qualifier
+    // when it is a git describe sha; otherwise it is a piece of the product
+    // suffix that was split on "_" and must not be displayed.
+    if (full && a[2] && /^g[0-9a-f]+$/.test(a[2])) {
       suffix = '-' + a[2];
     }
     //return [a[3], /*"Edition",*/ a[0], "build",  a[1] + suffix].join(' ');
