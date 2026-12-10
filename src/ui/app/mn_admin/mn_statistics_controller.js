@@ -75,7 +75,27 @@ function mnStatisticsChartsController($scope, $uibModal, mnStatisticsNewService,
   vm.editChart = editChart;
   vm.openDetailedChartDialog = openDetailedChartDialog;
   vm.getChart = getChart;
+  vm.cbasPickers = cbasPickers;
+  vm.cbasNotApplicable = cbasNotApplicable;
+  vm.getTitle = getTitle;
   vm.api = {};
+
+  //which of the page's Analytics pickers narrow this chart, for its badge
+  function cbasPickers() {
+    return mnStatisticsNewService.cbasChartPickers(getChart());
+  }
+
+  //true when the link picked is of a type this chart can never have data for
+  function cbasNotApplicable() {
+    let page = $scope.statisticsNewCtl;
+    return !!page.cbasFilter.link &&
+      mnStatisticsNewService.cbasChartNotApplicable(getChart(), page.cbasLinkType);
+  }
+
+  function getTitle() {
+    let chart = getChart();
+    return chart ? mnStatisticsNewService.getStatsTitle(chart.stats) : "";
+  }
 
   $scope.$watch("statisticsNewCtl.chartsById[chartID]", function (a,b) {
     if (b && !equals(a,b)) {
@@ -154,6 +174,7 @@ function mnStatisticsGroupsController($scope, $uibModal, $timeout,
 
   vm.items = {};
   vm.enabledItems = {};
+  takeCbasFilter();
 
   vm.getGroup = getGroup;
 
@@ -164,22 +185,20 @@ function mnStatisticsGroupsController($scope, $uibModal, $timeout,
   $scope.$watch("mnStatsGroupsCtl.items.xdcr", onItemChange);
   $scope.$watch("mnStatsGroupsCtl.items.fts", onItemChange);
   $scope.$watch("mnStatsGroupsCtl.items.kv", onItemChange);
-  $scope.$watch("mnStatsGroupsCtl.items.cbas", onItemChange);
-  //a bucket belongs to one link, so a new link drops it
-  $scope.$watch("mnStatsGroupsCtl.items.cbasLink", function (link, previous) {
-    if (link !== previous) {
-      vm.items.cbasBucket = "";
+  //the page's Link, Bucket and Collection pickers narrow every group's
+  //charts alike; each chart takes only the labels it carries
+  $scope.$watch("statisticsNewCtl.cbasFilter", function (filter, previous) {
+    if (filter !== previous) {
+      takeCbasFilter();
+      onItemChange();
     }
-    updateCbasLinkOptions();
-    onItemChange();
-  });
-  $scope.$watch("mnStatsGroupsCtl.items.cbasBucket", onItemChange);
-  $scope.$watch("statisticsNewCtl.cbasLinkSeries", updateCbasLinkOptions);
+  }, true);
 
-  function updateCbasLinkOptions() {
-    vm.cbasLinks = $scope.statisticsNewCtl.cbasLinkSeries &&
-      mnStatisticsDescription.cbasLinkItems($scope.statisticsNewCtl.cbasLinkSeries,
-                                            vm.items.cbasLink);
+  function takeCbasFilter() {
+    let filter = $scope.statisticsNewCtl.cbasFilter || {};
+    vm.items.cbasLink = filter.link || "";
+    vm.items.cbasBucket = filter.bucket || "";
+    vm.items.cbas = filter.collection || "";
   }
 
   function getGroup() {
@@ -263,6 +282,14 @@ function mnStatisticsNewController($scope, mnStatisticsNewService, $state, $http
   vm.bucket = $state.params.scenarioBucket;
   vm.zoom = $state.params.scenarioZoom;
   vm.node = $state.params.statsHostname;
+  //the Analytics Link, Bucket and Collection pickers, kept in the URL like
+  //the node so that a reload or a bookmark keeps them
+  vm.cbasFilter = {
+    link: $state.params.cbasLink || "",
+    bucket: $state.params.cbasBucket || "",
+    collection: $state.params.cbasCollection || ""
+  };
+  vm.cbasPickers = {link: false, collection: false};
   //selected scenario holder
   vm.openGroupDialog = openGroupDialog;
   //only new /range api can support "All Buckets" aggregation, hence we are checking atLeast70
@@ -359,7 +386,7 @@ function mnStatisticsNewController($scope, mnStatisticsNewService, $state, $http
         return mnStatisticsNewService.getCbasCollectionItems(vm.zoom);
       })
         .setInterval(30000)
-        .subscribe("cbasItems", vm)
+        .subscribe("cbasCollectionSeries", vm)
         .cycle();
 
       if (mnPoolDefault.export.compat.atLeast764) {
@@ -497,6 +524,67 @@ function mnStatisticsNewController($scope, mnStatisticsNewService, $state, $http
     return vm.scenariosById && vm.scenariosById[vm.scenarioId] || {};
   }
 
+  //the pickers show only when a chart of the scenario shown would take them
+  function updateCbasPickers() {
+    let rv = {link: false, collection: false};
+    (getSelectedScenario().groups || []).forEach(groupID => {
+      let group = vm.groupsById && vm.groupsById[groupID];
+      ((group && group.charts) || []).forEach(chartID => {
+        let pickers = mnStatisticsNewService.cbasChartPickers(vm.chartsById && vm.chartsById[chartID]);
+        rv.link = rv.link || pickers.link;
+        rv.collection = rv.collection || pickers.collection;
+      });
+    });
+    vm.cbasPickers = rv;
+  }
+
+  //the collections on offer follow the link and bucket picked; a collection
+  //they no longer cover is dropped, as a bucket is when the link changes
+  function updateCbasCollectionOptions() {
+    vm.cbasItems = vm.cbasCollectionSeries &&
+      mnStatisticsDescription.cbasCollectionItems(vm.cbasCollectionSeries,
+                                                  vm.cbasFilter.link, vm.cbasFilter.bucket);
+    if (vm.cbasItems && vm.cbasFilter.collection &&
+        vm.cbasItems.values.indexOf(vm.cbasFilter.collection) < 0) {
+      vm.cbasFilter.collection = "";
+    }
+  }
+
+  function updateCbasLinkOptions() {
+    vm.cbasLinks = vm.cbasLinkSeries &&
+      mnStatisticsDescription.cbasLinkItems(vm.cbasLinkSeries, vm.cbasFilter.link);
+    //the picked link's type, which says what its charts can show
+    vm.cbasLinkType = vm.cbasLinks && vm.cbasLinks.types[vm.cbasFilter.link];
+    vm.cbasLinkTypeName = vm.cbasLinkType && mnStatisticsDescription.cbasLinkTypeName(vm.cbasLinkType);
+  }
+
+  function watchCbasFilter() {
+    //a bucket belongs to one link, so a new link drops it
+    $scope.$watch("statisticsNewCtl.cbasFilter.link", function (link, previous) {
+      if (link !== previous) {
+        vm.cbasFilter.bucket = "";
+      }
+      updateCbasLinkOptions();
+    });
+    $scope.$watch("statisticsNewCtl.cbasLinkSeries", updateCbasLinkOptions);
+    $scope.$watchGroup(["statisticsNewCtl.cbasCollectionSeries",
+                        "statisticsNewCtl.cbasFilter.link",
+                        "statisticsNewCtl.cbasFilter.bucket"], updateCbasCollectionOptions);
+    $scope.$watch("statisticsNewCtl.cbasFilter", function (filter, previous) {
+      if (filter === previous) {
+        return;
+      }
+      $state.go('^.statistics', {
+        cbasLink: filter.link || null,
+        cbasBucket: filter.bucket || null,
+        cbasCollection: filter.collection || null
+      }, {location: "replace"});
+    }, true);
+    $scope.$watchGroup(["statisticsNewCtl.scenarioId",
+                        "statisticsNewCtl.groupsById",
+                        "statisticsNewCtl.chartsById"], updateCbasPickers);
+  }
+
   function groupById(arr) {
     return arr.reduce((acc, item) => {
       acc[item.id] = item;
@@ -506,6 +594,7 @@ function mnStatisticsNewController($scope, mnStatisticsNewService, $state, $http
 
   function activate() {
     initItemsDropdownSelect();
+    watchCbasFilter();
 
     vm.mnAdminStatsPoller.heartbeat
       .setInterval(mnStatisticsNewService.defaultZoomInterval(vm.zoom));

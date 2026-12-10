@@ -10,7 +10,7 @@ licenses/APL2.txt.
 
 // The Analytics collection picker on the Statistics page.
 //
-// The per-collection charts are "@items" stats: the group header offers a
+// The per-collection charts are "@items" stats: the page's toolbar offers a
 // collection, and the stats request carries it as database/scope/collection
 // labels. These cases drive the real description module and the real
 // mnStatisticsNewService; only $http and mnPoolDefault are stubbed.
@@ -33,6 +33,9 @@ const TO_INGEST = "@cbas-.@items.cbas_ingestion_collection_items_to_ingest";
 const COLLAPSES = "@cbas-.@items.cbas_collection_column_object_collapses_total";
 const COLUMNS = "@cbas-.@items.cbas_collection_column_columns";
 const SCHEMA_BYTES = "@cbas-.@items.cbas_collection_column_schema_bytes";
+const COPIED_IN = "@cbas-.@items.cbas_collection_copy_documents_total";
+const LISTED = "@cbas-.@items.cbas_collection_external_files_listed_total";
+const FILTERED = "@cbas-.@items.cbas_collection_external_files_filtered_total";
 
 var counter = 0;
 
@@ -221,6 +224,24 @@ export default [
     equal(items.excluded, 0);
   }],
 
+  ['a picked link and bucket offer only the collections they feed', function () {
+    // any other collection would narrow the per-collection charts to nothing
+    var answer = [{data: [
+      series({database: "travel", scope: "i", collection: "hotel", link: "travelLink", bucket: "travel", nodes: ["n1"]}),
+      series({database: "travel", scope: "i", collection: "route", link: "travelLink", bucket: "beer", nodes: ["n1"]}),
+      series({database: "ext", scope: "s", collection: "loaded", link: "extLink", nodes: ["n1"]}),
+      series({database: "ext", scope: "s", collection: "loaded", link: "otherLink", nodes: ["n1"]})
+    ]}, {data: []}];
+    equal(statsDesc.cbasCollectionItems(answer).count, 3, 'no link: every collection');
+    equal(JSON.stringify(statsDesc.cbasCollectionItems(answer, "travelLink").labels),
+          '["All collections","travel.i.hotel","travel.i.route"]');
+    equal(JSON.stringify(statsDesc.cbasCollectionItems(answer, "travelLink", "beer").labels),
+          '["All collections","travel.i.route"]');
+    equal(JSON.stringify(statsDesc.cbasCollectionItems(answer, "extLink").labels),
+          '["All collections","ext.s.loaded"]', 'a collection copied into over two links shows on each');
+    equal(statsDesc.cbasCollectionItems(answer, "idleLink").count, 0);
+  }],
+
   ['the excluded count is the latest sample', function () {
     var items = statsDesc.cbasCollectionItems([{data: []}, {data: [
       series({}, [[1, "4"], [2, "6"], [3, "NaN"]])
@@ -250,14 +271,22 @@ export default [
       ]});
     });
     var result;
-    env.service.getCbasCollectionItems("hour").then(function (items) { result = items; });
+    env.service.getCbasCollectionItems("hour").then(function (series) {
+      result = statsDesc.cbasCollectionItems(series);
+    });
     env.digest();
 
     var request = env.requests.filter(function (config) {
       return config.url === '/pools/default/stats/range/';
     }).pop();
     ok(request, 'a stats/range request was sent');
-    equal(labelsOf(request.data[0]).name, "cbas_ingestion_collection_records_total");
+    var name = request.data[0].metric.filter(function (one) { return one.label === "name"; })[0];
+    equal(name.operator, "=~");
+    // a collection only copied into, or only queried as external, is offered too
+    ["cbas_ingestion_collection_records_total", "cbas_collection_copy_documents_total",
+     "cbas_collection_external_files_listed_total"].forEach(function (metric) {
+       ok(new RegExp("^(" + name.value + ")$").test(metric), name.value + ' matches ' + metric);
+     });
     equal(request.data[0].nodesAggregation, "none", 'per-node series keep their labels');
     ok(request.data[0].start <= -3600, 'the list covers the whole zoom, got ' + request.data[0].start);
     equal(labelsOf(request.data[1]).state, "excluded");
@@ -273,7 +302,8 @@ export default [
     ok(group, 'the preset has the collection group');
     equal(JSON.stringify(group.map(function (chart) { return Object.keys(chart.stats); })),
           JSON.stringify([[RECORDS], [LAG], [SEQNO_LAG], [INGESTED, TO_INGEST],
-                          [COLLAPSES], [COLUMNS], [SCHEMA_BYTES]]));
+                          [COLLAPSES], [COLUMNS], [SCHEMA_BYTES], [COPIED_IN],
+                          [LISTED, FILTERED]]));
   }],
 
   ['column collapses of a collection are a rate, and its schema the largest anywhere', function () {
@@ -352,7 +382,21 @@ export default [
     equal(result.buckets.count, 0);
   }],
 
-  ['the link picker asks for every metric that names an ingesting link', function () {
+  ['every link the catalog holds is offered, with its type, and those seen since', function () {
+    // cbas_link_info names each link whether or not it has been used; a link
+    // dropped since still has data on the charts, so stays pickable
+    var result = statsDesc.cbasLinkItems([{data: [
+      series({name: "cbas_link_info", link: "idle", type: "s3", nodes: ["n1"]}),
+      series({name: "cbas_link_info", link: "remote", type: "couchbase", nodes: ["n1"]}),
+      series({name: "cbas_incoming_records_total", link: "remote", bucket: "b1", nodes: ["n2"]}),
+      series({name: "cbas_link_copy_statements_total", link: "dropped", nodes: ["n1"]})
+    ]}], "");
+    equal(JSON.stringify(result.links.labels),
+          '["All links","dropped","idle (Amazon S3)","remote (Couchbase)"]');
+    equal(JSON.stringify(result.links.values), '["","dropped","idle","remote"]');
+  }],
+
+  ['the link picker asks for every metric that names a link', function () {
     var env = makeEnv();
     env.onHttp(function (config) {
       if (config.url !== '/pools/default/stats/range/') {
@@ -373,8 +417,9 @@ export default [
     ok(request, 'a stats/range request was sent');
     var name = request.data[0].metric.filter(function (one) { return one.label === "name"; })[0];
     equal(name.operator, "=~");
-    ["cbas_link_connected", "cbas_stream_consumer_lag_records",
-     "cbas_incoming_records_total"].forEach(function (metric) {
+    ["cbas_link_info", "cbas_link_connected", "cbas_stream_consumer_lag_records",
+     "cbas_incoming_records_total", "cbas_link_copy_statements_total",
+     "cbas_link_external_list_requests_total"].forEach(function (metric) {
        ok(new RegExp("^(" + name.value + ")$").test(metric), name.value + ' matches ' + metric);
      });
     equal(request.data[0].nodesAggregation, "none", 'per-node series keep their labels');
@@ -433,31 +478,111 @@ export default [
      "cbas_stream_consumer_lag_records"].forEach(function (name) {
        equal(statsDesc.cbasLinkLabelled[name], true, name);
      });
-    ["cbas_link_dcp_freshness_lag_seconds", "cbas_link_connect_failed_total"].forEach(function (name) {
+    ["cbas_link_dcp_freshness_lag_seconds", "cbas_link_connect_failed_total",
+     "cbas_link_copy_statements_total", "cbas_link_copy_documents_total",
+     "cbas_link_external_files_listed_total", "cbas_link_external_files_filtered_total",
+     "cbas_link_external_list_requests_total", "cbas_collection_copy_documents_total",
+     "cbas_collection_external_files_listed_total"].forEach(function (name) {
       equal(statsDesc.cbasLinkLabelled[name], false, name);
     });
     equal(statsDesc.cbasLinkLabelled.cbas_heap_memory_used_bytes, undefined);
   }],
 
-  ['the link picker sits in the header of the group it narrows', function () {
-    // the picker writes the group's items, which only that group's charts
-    // (and their detail view) are given; the page toolbar has no link picker
-    ok(/ng-if="mnStatsGroupsCtl\.getGroup\(\)\.cbasLinkPicker/.test(statisticsTemplate),
-       'shown for a group that asks for it');
-    ok(/ng-model="mnStatsGroupsCtl\.items\.cbasLink"/.test(statisticsTemplate) &&
-       /ng-model="mnStatsGroupsCtl\.items\.cbasBucket"/.test(statisticsTemplate),
-       'link and bucket are the group\'s items');
-    ok(!/statisticsNewCtl\.cbasLink/.test(statisticsTemplate), 'no page-wide link');
+  ['the Link, Bucket and Collection pickers are the page\'s, beside Nodes', function () {
+    // one choice narrows every group's charts alike, so it lives on the page
+    // and in its URL rather than in each group's header
+    ["link", "bucket", "collection"].forEach(function (name) {
+      ok(new RegExp('ng-model="statisticsNewCtl\\.cbasFilter\\.' + name + '"').test(statisticsTemplate),
+         name + ' is the page\'s');
+    });
+    ok(!/mnStatsGroupsCtl\.items\.cbas/.test(statisticsTemplate), 'no group-level picker is left');
+    ok(!/cbasLinkPicker/.test(statisticsTemplate), 'no group asks for one');
   }],
 
-  ['only the Ingestion group offers the link picker', function () {
-    var groups = presetGroupRecords();
-    ok(groups["Ingestion"].cbasLinkPicker, 'Ingestion asks for it');
-    Object.keys(groups).forEach(function (name) {
-      if (name !== "Ingestion") {
-        ok(!groups[name].cbasLinkPicker, name + ' does not');
-      }
+  ['the pickers show for the charts that take them, and say so on each', function () {
+    var env = makeEnv();
+    var pickers = function (stats) {
+      return JSON.stringify(env.service.cbasChartPickers({stats: stats}));
+    };
+    equal(pickers({"@cbas-.cbas_incoming_records_total": true}), '{"link":true,"collection":false}');
+    equal(pickers({"@cbas.cbas_link_copy_failed": true}), '{"link":true,"collection":false}');
+    equal(pickers({[RECORDS]: true}), '{"link":true,"collection":true}');
+    // the COPY time has no link label: picking a link leaves it, unbadged
+    equal(pickers({"@cbas.cbas_copy_duration_p95": true}), '{"link":false,"collection":false}');
+    equal(pickers({"@cbas.cbas_gc_time_seconds_total": true}), '{"link":false,"collection":false}');
+    equal(pickers(undefined), '{"link":false,"collection":false}');
+    ok(/mnStatsChartsCtl\.cbasPickers\(\)\.link/.test(statisticsTemplate), 'a narrowed chart is badged');
+  }],
+
+  ['each link-labelled metric names the link types it can have data for', function () {
+    var applies = statsDesc.cbasLinkTypeApplies;
+    ok(applies("cbas_dcp_seqno_lag", "couchbase") && !applies("cbas_dcp_seqno_lag", "kafka") &&
+       !applies("cbas_dcp_seqno_lag", "s3"), 'DCP is Couchbase only');
+    ok(applies("cbas_incoming_records_total", "kafka") && !applies("cbas_incoming_records_total", "gcs"),
+       'any ingesting link takes records in');
+    ok(applies("cbas_stream_consumer_lag_records", "kafka") &&
+       !applies("cbas_stream_consumer_lag_records", "couchbase"), 'consumer lag is Kafka only');
+    ok(applies("cbas_link_copy_statements_total", "azureblob") &&
+       !applies("cbas_link_copy_statements_total", "couchbase") &&
+       !applies("cbas_link_copy_statements_total", "kafka"), 'COPY is external stores only');
+    ok(applies("cbas_dcp_seqno_lag", undefined), 'an unknown type, such as Local, applies everywhere');
+    ok(applies("cbas_collection_column_columns", "s3"), 'a metric left out applies everywhere');
+    // every mapped metric is link-labelled, or the map names a metric the
+    // picker never narrows
+    ["cbas_dcp_seqno_lag", "cbas_link_state", "cbas_stream_dead_letter_records_total",
+     "cbas_collection_copy_documents_total"].forEach(function (name) {
+       ok(statsDesc.cbasLinkLabelled[name] !== undefined, name + ' is link-labelled');
+     });
+  }],
+
+  ['a chart the picked link type can never fill says so instead', function () {
+    var env = makeEnv();
+    var na = function (stats, type) {
+      return env.service.cbasChartNotApplicable({stats: stats}, type);
+    };
+    equal(na({"@cbas.cbas_dcp_seqno_lag": true}, "s3"), true);
+    equal(na({"@cbas.cbas_dcp_seqno_lag": true}, "couchbase"), false);
+    equal(na({"@cbas.cbas_link_copy_failed": true}, "couchbase"), true);
+    equal(na({"@cbas.cbas_link_copy_failed": true}, "s3"), false);
+    equal(na({"@cbas.cbas_dcp_seqno_lag": true}, undefined), false, 'no type known');
+    // a stat the link does not narrow still has data to show
+    equal(na({"@cbas.cbas_copy_duration_p95": true}, "couchbase"), false);
+    equal(na({"@cbas.cbas_ingestion_blocked_seconds_total": true}, "s3"), false);
+    equal(na({"@cbas.cbas_link_copy_failed": true, "@cbas.cbas_gc_time_seconds_total": true},
+             "couchbase"), false, 'one stat that applies keeps the chart');
+    equal(na({"@cbas.cbas_stream_consumer_lag_records": true,
+              "@cbas.cbas_dcp_seqno_lag": true}, "kafka"), false, 'one of two applies');
+    equal(na({[RECORDS]: true}, "s3"), true, 'per-collection ingestion too');
+    var options = statsDesc.cbasLinkItems([{data: [
+      series({name: "cbas_link_info", link: "ext", type: "s3", nodes: ["n1"]})]}], "ext");
+    equal(options.types.ext, "s3");
+    ok(/mnStatsChartsCtl\.cbasNotApplicable\(\)/.test(statisticsTemplate) &&
+       /Not applicable to \{\{statisticsNewCtl\.cbasLinkTypeName\}\} links/.test(statisticsTemplate),
+       'the page puts the notice in place of the chart');
+  }],
+
+  ['External Data charts COPY and listing by link', function () {
+    var groups = presetGroups();
+    ok(groups["External Data"], 'the preset has the group');
+    var env = makeEnv();
+    groups["External Data"].forEach(function (chart) {
+      Object.keys(chart.stats).forEach(function (path) {
+        ok(describedAt(path), path + ' is described');
+      });
+      var narrowed = env.service.cbasChartPickers(chart).link;
+      equal(narrowed, !chart.stats["@cbas.cbas_copy_duration_p50"], Object.keys(chart.stats).join());
     });
+    var failed = labelsOf(packLinked("@cbas.cbas_link_copy_failed", "extLink", "orders"));
+    equal(failed.name, "cbas_link_copy_statements_total");
+    equal(failed.result, "failure");
+    equal(failed.link, "extLink");
+    equal(failed.bucket, undefined, 'these have no bucket');
+    var into = labelsOf(packLinked("@cbas.cbas_link_copy_from_succeeded", "extLink", ""));
+    equal(into.direction, "from");
+    equal(into.result, "success");
+    var duration = packLinked("@cbas.cbas_copy_duration_p95", "extLink", "");
+    equal(labelsOf(duration).name, "cbas_copy_duration_seconds_bucket");
+    equal(labelsOf(duration).link, undefined, 'the COPY time is left alone');
   }],
 
   ['a chart given no link is not narrowed, whatever another group picked', function () {
@@ -509,7 +634,7 @@ export default [
   ['the preset has a group for each area of the service', function () {
     var groups = presetGroups();
     ["Service Overview",
-     "Requests", "Ingestion",
+     "Requests", "Ingestion", "External Data",
      "Collections", "Storage",
      "Memory and Admission",
      "Blob Storage"].forEach(function (name) {

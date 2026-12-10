@@ -117,11 +117,15 @@ function mnOverviewConfig($stateProvider, $transitionsProvider) {
       }
     })
     .state('app.admin.overview.statistics', {
-      url: '/stats?statsHostname',
+      url: '/stats?statsHostname&cbasLink&cbasBucket&cbasCollection',
       controller: 'mnStatisticsNewController as statisticsNewCtl',
       template: mnStatisticsTemplate,
       params: {
-        statsHostname: "all"
+        statsHostname: "all",
+        //the Analytics pickers; dynamic, so a new pick keeps the page
+        cbasLink: {value: null, dynamic: true},
+        cbasBucket: {value: null, dynamic: true},
+        cbasCollection: {value: null, dynamic: true}
       }
     });
 }

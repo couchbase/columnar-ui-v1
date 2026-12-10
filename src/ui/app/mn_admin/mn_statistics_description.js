@@ -276,9 +276,18 @@ function cbasPickerOptions(series, keyOf, labelOf, allLabel) {
 //series, [1] the count of collections the limit leaves out. Only collections
 //that report per-collection metrics have series, so these are exactly the
 //collections a chart can show.
-function cbasCollectionItems(results) {
+//
+//With a link picked, only the collections it reports under are offered, and
+//with a bucket too, only those ingesting from it: any other pick would narrow
+//the per-collection charts to nothing.
+function cbasCollectionItems(results, link, bucket) {
+  let series = (results && results[0] && results[0].data) || [];
+  if (link) {
+    series = series.filter(one => one.metric && one.metric.link === link &&
+                           (!bucket || one.metric.bucket === bucket));
+  }
   let rv = cbasPickerOptions(
-    results && results[0] && results[0].data,
+    series,
     m => m.database && m.scope && m.collection ?
       encodeCbasCollectionItem(m.database, m.scope, m.collection) : undefined,
     m => cbasCollectionLabel(m.database, m.scope, m.collection),
@@ -306,9 +315,14 @@ var cbasLinkLabelled = {
   cbas_collection_column_columns: true,
   cbas_collection_column_keys_promoted_total: true,
   cbas_collection_column_object_collapses_total: true,
+  cbas_collection_column_promotion_capped_total: true,
   cbas_collection_column_promotion_stopped_total: true,
   cbas_collection_column_schema_bytes: true,
+  cbas_collection_copy_documents_total: false,
   cbas_collection_dcp_seqno_lag: true,
+  cbas_collection_external_files_filtered_total: false,
+  cbas_collection_external_files_listed_total: false,
+  cbas_collection_external_list_requests_total: false,
   cbas_dcp_buffer_ack_bytes_total: true,
   cbas_dcp_buffer_acks_total: true,
   cbas_dcp_freshness_lag_seconds: true,
@@ -341,9 +355,15 @@ var cbasLinkLabelled = {
   cbas_link_connect_failed_total: false,
   cbas_link_connected: true,
   cbas_link_connected_timestamp_seconds: true,
+  cbas_link_copy_documents_total: false,
+  cbas_link_copy_statements_total: false,
   cbas_link_dcp_freshness_collections_behind: false,
   cbas_link_dcp_freshness_lag_seconds: false,
   cbas_link_disconnect_failed_total: false,
+  cbas_link_external_files_filtered_total: false,
+  cbas_link_external_files_listed_total: false,
+  cbas_link_external_list_requests_total: false,
+  cbas_link_info: false,
   cbas_link_invalid_credentials_total: false,
   cbas_link_state: true,
   cbas_parser_pooled_memory_bytes: true,
@@ -366,13 +386,106 @@ function cbasLinkFilterLabels(metricName, link, bucket) {
   return rv;
 }
 
+//What a link's type is called in the Link picker, by the type label of
+//cbas_link_info.
+var cbasLinkTypeNames = {
+  couchbase: "Couchbase",
+  kafka: "Kafka",
+  s3: "Amazon S3",
+  azureblob: "Azure Blob",
+  azuredatalake: "Azure Data Lake",
+  gcs: "Google Cloud Storage",
+  hdfs: "HDFS",
+  http: "HTTP"
+};
+
+//The link types a link-labelled metric can have data for, by the type label
+//of cbas_link_info. A metric left out applies to every type, so a chart is
+//only ever marked not applicable on purpose.
+var cbasDcpLink = ["couchbase"];
+var cbasIngestingLink = ["couchbase", "kafka"];
+var cbasStreamingLink = ["kafka"];
+var cbasExternalLink = ["s3", "azureblob", "azuredatalake", "gcs", "hdfs", "http"];
+var cbasLinkTypes = {
+  //DCP ingestion from a Couchbase cluster
+  cbas_collection_dcp_seqno_lag: cbasDcpLink,
+  cbas_dcp_buffer_ack_bytes_total: cbasDcpLink,
+  cbas_dcp_buffer_acks_total: cbasDcpLink,
+  cbas_dcp_freshness_lag_seconds: cbasDcpLink,
+  cbas_dcp_idle_seconds_total: cbasDcpLink,
+  cbas_dcp_open_stream_rollbacks_total: cbasDcpLink,
+  cbas_dcp_open_streams: cbasDcpLink,
+  cbas_dcp_seqno_lag: cbasDcpLink,
+  cbas_dcp_skipped_documents_total: cbasDcpLink,
+  cbas_dcp_stream_merges_total: cbasDcpLink,
+  cbas_dcp_stream_reopens_total: cbasDcpLink,
+  cbas_dcp_stream_vbucket_migrations_total: cbasDcpLink,
+  cbas_dcp_streams: cbasDcpLink,
+  cbas_dcp_streams_pending_merge: cbasDcpLink,
+  cbas_duplicated_incoming_records_total: cbasDcpLink,
+  cbas_ingestion_collection_items_ingested: cbasDcpLink,
+  cbas_ingestion_collection_items_to_ingest: cbasDcpLink,
+  cbas_ingestion_reconnects_total: cbasDcpLink,
+  cbas_ingestion_source_parse_failures_total: cbasDcpLink,
+  cbas_link_connected: cbasDcpLink,
+  cbas_link_connected_timestamp_seconds: cbasDcpLink,
+  cbas_link_dcp_freshness_collections_behind: cbasDcpLink,
+  cbas_link_dcp_freshness_lag_seconds: cbasDcpLink,
+  cbas_link_state: cbasDcpLink,
+  //ingestion of either kind
+  cbas_failed_to_parse_records_total: cbasIngestingLink,
+  cbas_incoming_records_total: cbasIngestingLink,
+  cbas_ingestion_collection_records_total: cbasIngestingLink,
+  //Kafka
+  cbas_stream_consumer_lag_records: cbasStreamingLink,
+  cbas_stream_dead_letter_records_total: cbasStreamingLink,
+  //COPY and the listing of external stores
+  cbas_collection_copy_documents_total: cbasExternalLink,
+  cbas_collection_external_files_filtered_total: cbasExternalLink,
+  cbas_collection_external_files_listed_total: cbasExternalLink,
+  cbas_collection_external_list_requests_total: cbasExternalLink,
+  cbas_link_copy_documents_total: cbasExternalLink,
+  cbas_link_copy_statements_total: cbasExternalLink,
+  cbas_link_external_files_filtered_total: cbasExternalLink,
+  cbas_link_external_files_listed_total: cbasExternalLink,
+  cbas_link_external_list_requests_total: cbasExternalLink,
+  cbas_aws_cross_account_assume_role_failures_total: ["s3"]
+};
+
+//Whether a metric can have data for a link of the given type. An unknown
+//type (the Local link, or a service that does not report cbas_link_info)
+//applies everywhere.
+function cbasLinkTypeApplies(metricName, type) {
+  let types = cbasLinkTypes[metricName];
+  return !type || !types || types.indexOf(type) >= 0;
+}
+
+//What a link type is called on the page.
+function cbasLinkTypeName(type) {
+  return cbasLinkTypeNames[type] || type;
+}
+
 //Builds the Link and Bucket pickers' options from a stats/range answer to
-//mnStatisticsNewService.getCbasLinkItems; the buckets are those the chosen
-//link reports, so with "All links" there are none to pick.
+//mnStatisticsNewService.getCbasLinkSeries: every link the catalog holds
+//(cbas_link_info) and every link some per-link series has seen over the
+//zoom, which keeps a link dropped since in the list while its data is still
+//on the charts. The buckets are those the chosen link reports, so with
+//"All links" there are none to pick.
 function cbasLinkItems(results, link) {
   let series = (results && results[0] && results[0].data) || [];
+  let types = {};
+  series.forEach(one => {
+    let m = one.metric || {};
+    if (m.link && m.type) {
+      types[m.link] = m.type;
+    }
+  });
   return {
-    links: cbasPickerOptions(series, m => m.link, m => m.link, "All links"),
+    //each link's type label, where cbas_link_info gave one
+    types: types,
+    links: cbasPickerOptions(series, m => m.link,
+                             m => types[m.link] ? m.link + " (" + cbasLinkTypeName(types[m.link]) + ")" : m.link,
+                             "All links"),
     buckets: cbasPickerOptions(
       link ? series.filter(one => one.metric && one.metric.link === link) : [],
       m => m.bucket, m => m.bucket, "All buckets")
@@ -417,7 +530,9 @@ let service = {
   cbasCollectionItems: cbasCollectionItems,
   cbasLinkItems: cbasLinkItems,
   cbasLinkFilterLabels: cbasLinkFilterLabels,
-  cbasLinkLabelled: cbasLinkLabelled
+  cbasLinkLabelled: cbasLinkLabelled,
+  cbasLinkTypeApplies: cbasLinkTypeApplies,
+  cbasLinkTypeName: cbasLinkTypeName
 };
 
 service["7.2"] = {
@@ -513,6 +628,13 @@ function getStatAdditionalConfig(statName) {
   case "@cbas-.@items.cbas_collection_column_columns":
   case "@cbas-.@items.cbas_collection_column_schema_bytes":
     return {applyFunctions: ["max"], nodesAggregation: "max", bucket: null};
+  //what COPY statements copied into the collection, and what listings of
+  //external stores returned for it; both by link, which the Link picker
+  //narrows
+  case "@cbas-.@items.cbas_collection_copy_documents_total":
+  case "@cbas-.@items.cbas_collection_external_files_listed_total":
+  case "@cbas-.@items.cbas_collection_external_files_filtered_total":
+    return {applyFunctions: ["irate", "sum"], bucket: null};
 
   //Analytics service stats. Each must come down to one series per node, so
   //labelled metrics are summed (or maxed) over their labels. Histograms are
@@ -572,6 +694,33 @@ function getStatAdditionalConfig(statName) {
     return cbasQuantile("cbas_remote_storage_request_seconds", "p95");
   case "@cbas.cbas_cloud_access_refresh_p95":
     return cbasQuantile("cbas_cloud_access_refresh_seconds", "p95");
+
+  //COPY and external listing, by link: only the cluster controller reports
+  //them, as it is where statements run and their sources are listed. The
+  //duration has no link label, so the Link picker leaves it alone.
+  case "@cbas.cbas_link_copy_from_succeeded":
+    return {metric: {name: "cbas_link_copy_statements_total", direction: "from", result: "success"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_link_copy_to_succeeded":
+    return {metric: {name: "cbas_link_copy_statements_total", direction: "to", result: "success"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_link_copy_failed":
+    return {metric: {name: "cbas_link_copy_statements_total", result: "failure"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_link_copy_documents_from":
+    return {metric: {name: "cbas_link_copy_documents_total", direction: "from"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_link_copy_documents_to":
+    return {metric: {name: "cbas_link_copy_documents_total", direction: "to"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_copy_duration_p50":
+    return cbasQuantile("cbas_copy_duration_seconds", "p50");
+  case "@cbas.cbas_copy_duration_p95":
+    return cbasQuantile("cbas_copy_duration_seconds", "p95");
+  case "@cbas.cbas_link_external_files_listed_total":
+  case "@cbas.cbas_link_external_files_filtered_total":
+  case "@cbas.cbas_link_external_list_requests_total":
+    return {applyFunctions: ["irate", "sum"]};
 
   case "@cbas.cbas_http_requests_failed_total":
   case "@cbas.cbas_cluster_state_transitions_total":
@@ -1528,6 +1677,21 @@ function get764CompatDesc() {
             unit: "bytes",
             title: "Max Schema Size",
             desc: "Largest schema, before compression, that any one of the collection's index partitions writes into every disk component. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_copy_documents_total": {
+            unit: "number/sec",
+            title: "Documents Copied In",
+            desc: "Documents per second that COPY INTO statements which succeeded copied into the collection. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_external_files_listed_total": {
+            unit: "number/sec",
+            title: "Files Listed",
+            desc: "Files per second that listings of an external store returned for the collection, before any was filtered out: for queries of an external collection, and for COPY INTO the collection. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_external_files_filtered_total": {
+            unit: "number/sec",
+            title: "Files Filtered Out",
+            desc: "Files per second that listings for the collection returned and then left out: directories, files the include or exclude patterns rejected, and files outside a dynamic prefix the query's filter allows. Only collections selected by the ingestionCollectionMetrics setting report it.",
           }
         }
       },
@@ -1671,6 +1835,58 @@ function get764CompatDesc() {
           unit: "number/sec",
           title: "Source Parse Failure Rate",
           desc: "Documents per second from KV collections whose content failed to parse. The collections they feed receive them as deletions.",
+        },
+
+        // COPY and external data
+        "cbas_link_copy_from_succeeded": {
+          unit: "number/sec",
+          title: "COPY INTO Statements",
+          desc: "COPY INTO statements per second that succeeded, copying from an external store into a collection. Reported by the cluster controller.",
+        },
+        "cbas_link_copy_to_succeeded": {
+          unit: "number/sec",
+          title: "COPY TO Statements",
+          desc: "COPY TO statements per second that succeeded, writing query results to an external store. Reported by the cluster controller.",
+        },
+        "cbas_link_copy_failed": {
+          unit: "number/sec",
+          title: "Failed COPY Statements",
+          desc: "COPY statements per second, in either direction, that failed. Reported by the cluster controller.",
+        },
+        "cbas_link_copy_documents_from": {
+          unit: "number/sec",
+          title: "Documents Copied In",
+          desc: "Documents per second read from external stores by COPY INTO statements that succeeded. Reported by the cluster controller.",
+        },
+        "cbas_link_copy_documents_to": {
+          unit: "number/sec",
+          title: "Documents Copied Out",
+          desc: "Documents per second written to external stores by COPY TO statements that succeeded. Reported by the cluster controller.",
+        },
+        "cbas_copy_duration_p50": {
+          unit: "second",
+          title: "COPY Time (p50)",
+          desc: "Median seconds a COPY statement took, either direction, whatever its result, including time waiting for locks and in the job queue. Over all links: the Link picker does not narrow it. Empty when no COPY ended in the period shown.",
+        },
+        "cbas_copy_duration_p95": {
+          unit: "second",
+          title: "COPY Time (p95)",
+          desc: "95th percentile of the seconds a COPY statement took, either direction, whatever its result, including time waiting for locks and in the job queue. Over all links: the Link picker does not narrow it. Empty when no COPY ended in the period shown.",
+        },
+        "cbas_link_external_files_listed_total": {
+          unit: "number/sec",
+          title: "Files Listed",
+          desc: "Files per second that listings of external stores returned, before any was filtered out, for queries of external collections and for COPY INTO. Reported by the cluster controller.",
+        },
+        "cbas_link_external_files_filtered_total": {
+          unit: "number/sec",
+          title: "Files Filtered Out",
+          desc: "Files per second that listings returned and then left out: directories, files the include or exclude patterns rejected, and files outside a dynamic prefix the query's filter allows. Most of Files Listed being filtered out means a path that lists far more than it reads. Reported by the cluster controller.",
+        },
+        "cbas_link_external_list_requests_total": {
+          unit: "number/sec",
+          title: "List Requests",
+          desc: "List requests per second made to external stores. A store returns a limited number of files per request, so a large listing takes several. Reported by the cluster controller.",
         },
 
         // storage

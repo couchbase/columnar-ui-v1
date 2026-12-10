@@ -75,6 +75,8 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     postStatsRange: postStatsRange,
     getCbasCollectionItems: getCbasCollectionItems,
     getCbasLinkSeries: getCbasLinkSeries,
+    cbasChartPickers: cbasChartPickers,
+    cbasChartNotApplicable: cbasChartNotApplicable,
     createStatsPoller: createStatsPoller,
     mnAdminStatsPoller: createStatsPoller(rootScope),
     getChartStep: function (zoom) {
@@ -458,11 +460,14 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
   }
 
   //Options for the Analytics collection picker: the collections that have
-  //reported per-collection ingestion metrics over the dashboard's zoom (at
-  //least the last 15 minutes), plus how many the limit leaves out.
+  //reported per-collection metrics over the dashboard's zoom (at least the
+  //last 15 minutes), ingested, copied into or listed for, plus how many the
+  //limit leaves out.
   function getCbasCollectionItems(zoom) {
     return postStatsRange([{
-      metric: [{label: "name", value: "cbas_ingestion_collection_records_total"}],
+      metric: [{label: "name", operator: "=~",
+                value: "cbas_ingestion_collection_records_total|cbas_collection_copy_documents_total|" +
+                       "cbas_collection_external_files_listed_total"}],
       nodesAggregation: "none",
       start: Math.min(-900, 0 - rangeZoomToSec(zoom)),
       step: Math.max(60, rangeZoomToStep(zoom))
@@ -473,21 +478,58 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
       nodesAggregation: "sum",
       start: -60,
       step: 10
-    }]).then(resp => mnStatisticsDescription.cbasCollectionItems(resp.data));
+    }]).then(resp => resp.data);
   }
 
-  //Series for the Analytics Link and Bucket pickers: every link, with its
-  //buckets, that reported ingestion over the dashboard's zoom. Connected covers
-  //DCP links, consumer lag streaming ones, and incoming records any link that
-  //has taken data in. mnStatisticsDescription.cbasLinkItems makes the options.
+  //Series for the Analytics Link and Bucket pickers: every link the catalog
+  //holds, and every link, with its buckets, that some per-link series saw
+  //over the dashboard's zoom. Info names each link and its type, whether used
+  //or not; connected covers DCP links, consumer lag streaming ones, incoming
+  //records any link that has taken data in, and the COPY and list series the
+  //links of external stores. The last keep a dropped link in the list while
+  //its data is still on the charts. mnStatisticsDescription.cbasLinkItems
+  //makes the options.
   function getCbasLinkSeries(zoom) {
     return postStatsRange([{
       metric: [{label: "name", operator: "=~",
-                value: "cbas_link_connected|cbas_stream_consumer_lag_records|cbas_incoming_records_total"}],
+                value: "cbas_link_info|cbas_link_connected|cbas_stream_consumer_lag_records|" +
+                       "cbas_incoming_records_total|cbas_link_copy_statements_total|" +
+                       "cbas_link_external_list_requests_total"}],
       nodesAggregation: "none",
       start: Math.min(-900, 0 - rangeZoomToSec(zoom)),
       step: Math.max(60, rangeZoomToStep(zoom))
     }]).then(resp => resp.data);
+  }
+
+  //Which of the page's Analytics pickers narrow a chart: link (and bucket)
+  //when one of its stats is labelled by link, collection when one is a
+  //per-collection @items stat.
+  function cbasChartPickers(chart) {
+    let rv = {link: false, collection: false};
+    getStatsProp((chart && chart.stats) || {}).forEach(statPath => {
+      if (statPath.indexOf("@cbas-.@items.") === 0) {
+        rv.collection = true;
+      }
+      let desc = readByPath(statPath);
+      let name = desc && desc.metric && desc.metric.name;
+      if (name && mnStatisticsDescription.cbasLinkLabelled[name] !== undefined) {
+        rv.link = true;
+      }
+    });
+    return rv;
+  }
+
+  //Whether a chart can have nothing to show for a link of the given type:
+  //every one of its stats is labelled by link and none applies to the type.
+  //A chart with a stat the link does not narrow always has something.
+  function cbasChartNotApplicable(chart, type) {
+    let names = getStatsProp((chart && chart.stats) || {}).map(statPath => {
+      let desc = readByPath(statPath);
+      return desc && desc.metric && desc.metric.name;
+    });
+    return !!type && names.length > 0 && names.every(name =>
+      name && mnStatisticsDescription.cbasLinkLabelled[name] !== undefined &&
+        !mnStatisticsDescription.cbasLinkTypeApplies(name, type));
   }
 
   function getServiceNameFromDescriptionPath(descPath) {
@@ -596,7 +638,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         if (config.collection_id) {
           cfg1.metric.collection_id = config.collection_id;
         }
-        //a group's link picker narrows the charts of that group only
+        //the page's Link and Bucket pickers narrow the stats labelled by link
         Object.assign(cfg1.metric, mnStatisticsDescription.cbasLinkFilterLabels(
           cfg1.metric.name, (config.items || {}).cbasLink, (config.items || {}).cbasBucket));
         if (config.node == "all" && !config.specificStat) {
@@ -854,9 +896,8 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
          "@cbas.cbas_column_mega_leaf_nodes_skipped_value_filter"],
         ["@cbas.cbas_column_pages_read", "@cbas.cbas_column_pages_skipped"]
       ]),
-      //the group header offers a Link picker, which narrows these charts
-      //and no others; Service Overview keeps the all-link totals of the
-      //first two
+      //the page's Link picker narrows those of these charts labelled by link;
+      //Service Overview keeps the all-link totals of the first two
       cbasGroup("Ingestion", [
         ["@cbas-.cbas_incoming_records_total"],
         ["@cbas-.cbas_failed_to_parse_records_total"],
@@ -868,9 +909,21 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas.cbas_stream_dead_letter_records_total"],
         ["@cbas.cbas_ingestion_blocked_seconds_total"],
         ["@cbas.cbas_ingestion_reconnects_total"]
-      ], {cbasLinkPicker: true}),
+      ]),
+      //COPY statements and the listings of external stores. The page's Link
+      //picker narrows all but the COPY time, which has no link label
+      cbasGroup("External Data", [
+        ["@cbas.cbas_link_copy_from_succeeded",
+         "@cbas.cbas_link_copy_to_succeeded",
+         "@cbas.cbas_link_copy_failed"],
+        ["@cbas.cbas_link_copy_documents_from", "@cbas.cbas_link_copy_documents_to"],
+        ["@cbas.cbas_copy_duration_p50", "@cbas.cbas_copy_duration_p95"],
+        ["@cbas.cbas_link_external_files_listed_total",
+         "@cbas.cbas_link_external_files_filtered_total"],
+        ["@cbas.cbas_link_external_list_requests_total"]
+      ]),
       {
-        //the group header offers a collection picker, because these are
+        //the page's Collection picker narrows these, because they are
         //@items stats; "All collections" is its default
         name: "Collections",
         enterprise: true,
@@ -902,6 +955,15 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
           specificStat: false
         }, {
           stats: {"@cbas-.@items.cbas_collection_column_schema_bytes": true},
+          size: "small",
+          specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_collection_copy_documents_total": true},
+          size: "small",
+          specificStat: false
+        }, {
+          stats: {"@cbas-.@items.cbas_collection_external_files_listed_total": true,
+                  "@cbas-.@items.cbas_collection_external_files_filtered_total": true},
           size: "small",
           specificStat: false
         }]
