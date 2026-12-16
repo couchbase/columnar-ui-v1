@@ -719,7 +719,8 @@ export default [
     const hotel = collection('db1', 's1', 'hotel'), beer = collection('db2', 's2', 'beer');
     env.cwQueryService.shadows.push(hotel, beer);
 
-    equal(JSON.stringify(env.poll()), '{}', 'the first poll fetches every collection');
+    equal(JSON.stringify(env.poll()), '{"sparse":"true"}',
+          'the first poll fetches every collection, in the sparse form (MB-76048)');
     let sent = env.requests.length;
     env.poll();
     equal(env.requests.length, sent, 'the furthest-behind list waits for the next full answer');
@@ -729,11 +730,12 @@ export default [
     equal(JSON.stringify(opened), '{"database":"db1","scope":"s1","collection":"hotel","link":"Local"}',
           'an opened collection is asked for by name');
     ok(env.requests.every(params => !('worst' in params)), 'and worst=N never is');
+    equal(opened.sparse, undefined, 'nor is the sparse form, which only the full answer needs');
 
     beer.expanded = true;
     equal(JSON.stringify(env.poll()), '{"link":"Local"}', 'two opened collections share only their link');
 
-    equal(JSON.stringify(env.poll(30000)), '{}', 'every collection again after 30 s');
+    equal(JSON.stringify(env.poll(30000)), '{"sparse":"true"}', 'every collection again after 30 s');
 
     hotel.expanded = beer.expanded = false;
     sent = env.requests.length;
@@ -775,9 +777,50 @@ export default [
     equal(link.worst, '7s behind');
   }],
 
+  ['a collection a sparse answer leaves out is caught up, unless its link stands for none', function () {
+    const caughtUp = (count) => ({progress: 1.0, mutationsPerSecond: 0, seqnoLag: 0, freshnessLag: 0, count: count});
+    let answer = {default: caughtUp(2), links: [{name: 'Local', status: 'healthy', default: caughtUp(2), state: [
+      {progress: 1.0, scopes: [{name: 's1', collections: [{name: 'route', freshnessLag: 7000}]}]},
+      // a collection whose link is not ingesting from its bucket is always listed (MB-75895)
+      {status: 'stopped', scopes: [{name: 's2', collections: [{name: 'beer'}]}]}]}]};
+    const env = statusEnv(function () { return answer; });
+    const hotel = collection('db1', 's1', 'hotel'), airline = collection('db1', 's1', 'airline'),
+          route = collection('db1', 's1', 'route'), beer = collection('db1', 's2', 'beer'),
+          far = collection('db1', 's3', 'far', 'Remote');
+    env.cwQueryService.shadows.push(hotel, airline, route, beer, far);
+    const disconnected = env.cwQueryService.datasetDisconnectedState;
+    env.poll();
+
+    equal(hotel.freshness, 'up to date', 'left out under a default: caught up');
+    equal(hotel.remaining, 0, 'and not disconnected');
+    equal(hotel.statusKnown, true, 'and known');
+    equal(airline.freshness, 'up to date', 'as is every other collection the default stands for');
+    equal(route.freshness, '7s behind', 'a listed collection keeps its own lag');
+    equal(beer.remaining, disconnected, 'a listed collection that is not ingesting is disconnected');
+    equal(beer.freshness, null, 'and shows no lag');
+    equal(far.remaining, disconnected, 'one whose link the answer does not mention is not caught up');
+    const link = env.cwQueryService.getLinkFreshness({LinkName: 'Local'});
+    equal(JSON.stringify([link.worst, link.behind, link.known]), JSON.stringify(['7s behind', 1, 3]),
+          "the link's roll-up counts the collections its default stands for");
+    equal(env.cwQueryService.furthestBehind.map(r => r.name).join(), 'db1.s1.route', 'and only the listed one is behind');
+
+    // a link whose default stands for no collection says nothing about one it leaves out
+    answer = {default: caughtUp(0), links: [{name: 'Local', status: 'healthy', default: caughtUp(0), state: []}]};
+    env.poll(30000);
+    equal(hotel.remaining, disconnected, 'a count of 0 stands for nothing');
+    equal(hotel.freshness, null);
+
+    // a server without the sparse form ignores the parameter and lists every collection
+    answer = ingestion({'s1.hotel': 0, 's1.route': 3000});
+    env.poll(30000);
+    equal(hotel.freshness, 'up to date', 'a dense answer is read as before');
+    equal(route.freshness, '3s behind');
+    equal(airline.remaining, disconnected, 'and one it leaves out is still not taken as caught up');
+  }],
+
   ['the furthest-behind list ranks the last full answer, furthest behind first', function () {
     const env = statusEnv(function (params) {
-      return Object.keys(params).length
+      return !params.sparse
         ? ingestion({'s1.hotel': 2000, 's1.route': 90000, 's2.beer': 999})
         : ingestion({'s1.hotel': 1000, 's1.route': 3000, 's2.beer': 500, 's2.brewery': 4000});
     });
@@ -862,14 +905,15 @@ export default [
      Object.assign(ingestion({'s1.hotel': 0}), {stale: true, asOf: 1}),
      {links: []}].forEach(function (between, i) {
       answer = between;
-      ok(Object.keys(env.poll()).length > 0, 'filtered poll ' + i);
+      const sent = env.poll();
+      ok(Object.keys(sent).length > 0 && !sent.sparse, 'filtered poll ' + i);
       equal(screen(), shown, 'filtered poll ' + i + ' leaves every panel on the full answer');
       equal(status.asOf, 1700000000000, 'filtered poll ' + i + ' leaves it dated by the full answer');
       equal(status.stale, false, 'filtered poll ' + i + ' does not make it stale');
     });
 
     answer = ingestion({'s1.hotel': 0, 's1.route': 7000, 's2.beer': 400});
-    equal(JSON.stringify(env.poll(30000)), '{}');
+    equal(JSON.stringify(env.poll(30000)), '{"sparse":"true"}');
     agrees('next full answer');
     equal(screen(), JSON.stringify({
       furthest: ['db1.s1.route 7s behind', 'db1.s2.beer < 1s behind'],

@@ -575,7 +575,7 @@ MUTATIONS = [
 
     ('a filtered answer dates and stales the snapshot it did not replace',
      'cw_query_service.js',
-     """    if (!_.isEmpty(view.params)) {
+     """    if (view.filter) {
       return;
     }
     state.stale = status.stale;""",
@@ -971,6 +971,35 @@ MUTATIONS = [
      'cw_settings_controller.js',
      """{mnHttp: {isNotForm: true}}).then(load, fail);""",
      """{mnHttp: {isNotForm: true}}).then(null, fail);"""),
+
+    ('a collection a sparse answer leaves out is taken as disconnected',
+     'cw_query_service.js',
+     """        if (collectionStats == null && linkDefaults && linkDefaults.hasOwnProperty(shadow.LinkName)) {
+          collectionStats = linkDefaults[shadow.LinkName];
+        }\n""",
+     ''),
+
+    ('a listed disconnected collection is taken as caught up under its link\'s default',
+     'cw_query_service.js',
+     """        if (collectionStats == null && linkDefaults && linkDefaults.hasOwnProperty(shadow.LinkName)) {""",
+     """        if (linkDefaults && linkDefaults.hasOwnProperty(shadow.LinkName)) {"""),
+
+    ('a link whose default stands for no collection still vouches for those it leaves out',
+     'cw_query_service.js',
+     """!(dflt.count > 0)""",
+     """!(dflt.count >= 0)"""),
+
+    ('the full poll stops asking for the sparse form',
+     'cw_query_service.js',
+     """      return {kind: "full", params: {sparse: "true"}};""",
+     """      return {kind: "full", params: {}};"""),
+
+    ('a filtered poll asks for the sparse form too',
+     'cw_query_service.js',
+     """    var params = {};
+    statusFilters.forEach(function (filter) {""",
+     """    var params = {sparse: "true"};
+    statusFilters.forEach(function (filter) {"""),
 ]
 
 
