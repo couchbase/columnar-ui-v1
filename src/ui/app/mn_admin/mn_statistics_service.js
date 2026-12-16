@@ -30,7 +30,7 @@ export default "mnStatisticsNewService";
 
 //Bump when presetScenario() changes: a profile saved with an older version
 //has its preset dashboards replaced on load, and keeps the user's own.
-const PRESET_VERSION = 5;
+const PRESET_VERSION = 6;
 
 angular
   .module('mnStatisticsNewService', [
@@ -472,7 +472,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
     return postStatsRange([{
       metric: [{label: "name", operator: "=~",
                 value: "cbas_ingestion_collection_records_total|cbas_collection_copy_documents_total|" +
-                       "cbas_collection_external_files_listed_total"}],
+                       "cbas_collection_copy_bytes_total|cbas_collection_external_files_listed_total"}],
       nodesAggregation: "none",
       start: Math.min(-900, 0 - rangeZoomToSec(zoom)),
       step: Math.max(60, rangeZoomToStep(zoom))
@@ -877,6 +877,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
          "@cbas.cbas_link_copy_to_succeeded",
          "@cbas.cbas_link_copy_failed"],
         ["@cbas.cbas_link_copy_documents_from", "@cbas.cbas_link_copy_documents_to"],
+        ["@cbas.cbas_link_copy_bytes_from", "@cbas.cbas_link_copy_bytes_to"],
         ["@cbas.cbas_copy_duration_p50", "@cbas.cbas_copy_duration_p95"],
         ["@cbas.cbas_link_external_files_listed_total",
          "@cbas.cbas_link_external_files_filtered_total"],
@@ -896,6 +897,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas-.@items.cbas_collection_column_schema_bytes"],
         ["@cbas-.@items.cbas_collection_column_promotion_capped_total"],
         ["@cbas-.@items.cbas_collection_copy_documents_total"],
+        ["@cbas-.@items.cbas_collection_copy_bytes_total"],
         ["@cbas-.@items.cbas_collection_external_files_listed_total",
          "@cbas-.@items.cbas_collection_external_files_filtered_total"]
       ].map(totalChart)),

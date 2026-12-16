@@ -337,6 +337,7 @@ var cbasLinkLabelled = {
   cbas_collection_column_promotion_capped_total: true,
   cbas_collection_column_promotion_stopped_total: true,
   cbas_collection_column_schema_bytes: true,
+  cbas_collection_copy_bytes_total: false,
   cbas_collection_copy_documents_total: false,
   cbas_collection_dcp_seqno_lag: true,
   cbas_collection_external_files_filtered_total: false,
@@ -374,6 +375,7 @@ var cbasLinkLabelled = {
   cbas_link_connect_failed_total: false,
   cbas_link_connected: true,
   cbas_link_connected_timestamp_seconds: true,
+  cbas_link_copy_bytes_total: false,
   cbas_link_copy_documents_total: false,
   cbas_link_copy_statements_total: false,
   cbas_link_dcp_freshness_collections_behind: false,
@@ -459,10 +461,12 @@ var cbasLinkTypes = {
   cbas_stream_consumer_lag_records: cbasStreamingLink,
   cbas_stream_dead_letter_records_total: cbasStreamingLink,
   //COPY and the listing of external stores
+  cbas_collection_copy_bytes_total: cbasExternalLink,
   cbas_collection_copy_documents_total: cbasExternalLink,
   cbas_collection_external_files_filtered_total: cbasExternalLink,
   cbas_collection_external_files_listed_total: cbasExternalLink,
   cbas_collection_external_list_requests_total: cbasExternalLink,
+  cbas_link_copy_bytes_total: cbasExternalLink,
   cbas_link_copy_documents_total: cbasExternalLink,
   cbas_link_copy_statements_total: cbasExternalLink,
   cbas_link_external_files_filtered_total: cbasExternalLink,
@@ -654,6 +658,7 @@ function getStatAdditionalConfig(statName) {
   //external stores returned for it; both by link, which the Link picker
   //narrows
   case "@cbas-.@items.cbas_collection_copy_documents_total":
+  case "@cbas-.@items.cbas_collection_copy_bytes_total":
   case "@cbas-.@items.cbas_collection_external_files_listed_total":
   case "@cbas-.@items.cbas_collection_external_files_filtered_total":
     return {applyFunctions: ["irate", "sum"], bucket: null};
@@ -738,6 +743,12 @@ function getStatAdditionalConfig(statName) {
             applyFunctions: ["irate", "sum"]};
   case "@cbas.cbas_link_copy_documents_to":
     return {metric: {name: "cbas_link_copy_documents_total", direction: "to"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_link_copy_bytes_from":
+    return {metric: {name: "cbas_link_copy_bytes_total", direction: "from"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_link_copy_bytes_to":
+    return {metric: {name: "cbas_link_copy_bytes_total", direction: "to"},
             applyFunctions: ["irate", "sum"]};
   case "@cbas.cbas_copy_duration_p50":
     return cbasQuantile("cbas_copy_duration_seconds", "p50");
@@ -1812,6 +1823,11 @@ function get764CompatDesc() {
             title: "Documents Copied In",
             desc: "Documents per second that COPY INTO statements which succeeded copied into the collection. Only collections selected by the ingestionCollectionMetrics setting report it.",
           },
+          "cbas_collection_copy_bytes_total": {
+            unit: "bytes/sec",
+            title: "Bytes Copied In",
+            desc: "Bytes per second that COPY INTO statements which succeeded read from external stores to copy into the collection, as stored, before any decompression. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
           "cbas_collection_external_files_listed_total": {
             unit: "number/sec",
             title: "Files Listed",
@@ -1996,6 +2012,16 @@ function get764CompatDesc() {
           unit: "number/sec",
           title: "Documents Copied Out",
           desc: "Documents per second written to external stores by COPY TO statements that succeeded. Reported by the cluster controller.",
+        },
+        "cbas_link_copy_bytes_from": {
+          unit: "bytes/sec",
+          title: "Bytes Copied In",
+          desc: "Bytes per second read from external stores by COPY INTO statements that succeeded, as stored, before any decompression. Reported by the cluster controller.",
+        },
+        "cbas_link_copy_bytes_to": {
+          unit: "bytes/sec",
+          title: "Bytes Copied Out",
+          desc: "Bytes per second written to external stores by COPY TO statements that succeeded, after any compression and with file footers included. Reported by the cluster controller.",
         },
         "cbas_copy_duration_p50": {
           unit: "second",

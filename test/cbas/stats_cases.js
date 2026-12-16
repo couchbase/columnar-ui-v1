@@ -42,6 +42,7 @@ const COLLAPSES = "@cbas-.@items.cbas_collection_column_object_collapses_total";
 const COLUMNS = "@cbas-.@items.cbas_collection_column_columns";
 const SCHEMA_BYTES = "@cbas-.@items.cbas_collection_column_schema_bytes";
 const COPIED_IN = "@cbas-.@items.cbas_collection_copy_documents_total";
+const BYTES_COPIED_IN = "@cbas-.@items.cbas_collection_copy_bytes_total";
 const LISTED = "@cbas-.@items.cbas_collection_external_files_listed_total";
 const FILTERED = "@cbas-.@items.cbas_collection_external_files_filtered_total";
 const CAPPED = "@cbas-.@items.cbas_collection_column_promotion_capped_total";
@@ -379,7 +380,7 @@ export default [
     equal(name.operator, "=~");
     // a collection only copied into, or only queried as external, is offered too
     ["cbas_ingestion_collection_records_total", "cbas_collection_copy_documents_total",
-     "cbas_collection_external_files_listed_total"].forEach(function (metric) {
+     "cbas_collection_copy_bytes_total", "cbas_collection_external_files_listed_total"].forEach(function (metric) {
        ok(new RegExp("^(" + name.value + ")$").test(metric), name.value + ' matches ' + metric);
      });
     equal(request.data[0].nodesAggregation, "none", 'per-node series keep their labels');
@@ -398,7 +399,18 @@ export default [
     equal(JSON.stringify(group.map(function (chart) { return Object.keys(chart.stats); })),
           JSON.stringify([[RECORDS], [LAG], [SEQNO_LAG], [INGESTED, TO_INGEST],
                           [COLLAPSES], [COLUMNS], [SCHEMA_BYTES], [CAPPED], [COPIED_IN],
-                          [LISTED, FILTERED]]));
+                          [BYTES_COPIED_IN], [LISTED, FILTERED]]));
+  }],
+
+  ['bytes copied into a collection are a rate, like its documents', function () {
+    var item = statsDesc.encodeCbasCollectionItem("Default", "s", "c");
+    [COPIED_IN, BYTES_COPIED_IN].forEach(function (stat) {
+      var cfg = packFor(stat, item, "travel-sample")[0];
+      equal(labelsOf(cfg).collection, "c", stat);
+      equal(labelsOf(cfg).bucket, undefined, stat);
+      equal(JSON.stringify(cfg.applyFunctions), '["irate","sum"]', stat);
+      ok(describedAt(stat), stat + ' is described');
+    });
   }],
 
   ['column collapses of a collection are a rate, and its schema the largest anywhere', function () {
@@ -575,9 +587,10 @@ export default [
      });
     ["cbas_link_dcp_freshness_lag_seconds", "cbas_link_connect_failed_total",
      "cbas_link_copy_statements_total", "cbas_link_copy_documents_total",
+     "cbas_link_copy_bytes_total",
      "cbas_link_external_files_listed_total", "cbas_link_external_files_filtered_total",
      "cbas_link_external_list_requests_total", "cbas_collection_copy_documents_total",
-     "cbas_collection_external_files_listed_total"].forEach(function (name) {
+     "cbas_collection_copy_bytes_total", "cbas_collection_external_files_listed_total"].forEach(function (name) {
       equal(statsDesc.cbasLinkLabelled[name], false, name);
     });
     equal(statsDesc.cbasLinkLabelled.cbas_heap_memory_used_bytes, undefined);
@@ -625,7 +638,8 @@ export default [
     // every mapped metric is link-labelled, or the map names a metric the
     // picker never narrows
     ["cbas_dcp_seqno_lag", "cbas_link_state", "cbas_stream_dead_letter_records_total",
-     "cbas_collection_copy_documents_total"].forEach(function (name) {
+     "cbas_collection_copy_documents_total", "cbas_collection_copy_bytes_total",
+     "cbas_link_copy_bytes_total"].forEach(function (name) {
        ok(statsDesc.cbasLinkLabelled[name] !== undefined, name + ' is link-labelled');
      });
   }],
@@ -675,6 +689,16 @@ export default [
     var into = labelsOf(packLinked("@cbas.cbas_link_copy_from_succeeded", "extLink", ""));
     equal(into.direction, "from");
     equal(into.result, "success");
+    // bytes, like documents, by direction and link
+    ["from", "to"].forEach(function (direction) {
+      var bytes = labelsOf(packLinked("@cbas.cbas_link_copy_bytes_" + direction, "extLink", ""));
+      equal(bytes.name, "cbas_link_copy_bytes_total");
+      equal(bytes.direction, direction);
+      equal(bytes.link, "extLink");
+      ok(groups["External Data"].some(function (chart) {
+        return chart.stats["@cbas.cbas_link_copy_bytes_" + direction];
+      }), 'External Data charts bytes copied ' + direction);
+    });
     var duration = packLinked("@cbas.cbas_copy_duration_p95", "extLink", "");
     equal(labelsOf(duration).name, "cbas_copy_duration_seconds_bucket");
     equal(labelsOf(duration).link, undefined, 'the COPY time is left alone');
