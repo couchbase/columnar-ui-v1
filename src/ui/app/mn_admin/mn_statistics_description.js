@@ -27,6 +27,16 @@ var labelOperators = {
 
   "@cbas.cbas_client_requests_java.client": "=~",
   "@cbas.cbas_client_requests_go.client": "=~",
+  "@cbas.cbas_network_internode_sent.channel": "=~",
+  "@cbas.cbas_network_internode_received.channel": "=~",
+  "@cbas.cbas_network_external_sent.channel": "=~",
+  "@cbas.cbas_network_external_received.channel": "=~",
+  "@cbas.cbas_network_internode_sent.peer": "!=",
+  "@cbas.cbas_network_internode_received.peer": "!=",
+  "@cbas.cbas_network_data.peer": "!=",
+  "@cbas.cbas_network_result.peer": "!=",
+  "@cbas.cbas_network_messaging.peer": "!=",
+  "@cbas.cbas_network_ipc.peer": "!=",
 
   "@kv-.kv_dcp_backoff_other.connection_type": "not_any",
   "@kv-.kv_dcp_producer_count_other.connection_type": "not_any",
@@ -647,6 +657,10 @@ function getStatAdditionalConfig(statName) {
   case "@cbas-.@items.cbas_collection_external_files_listed_total":
   case "@cbas-.@items.cbas_collection_external_files_filtered_total":
     return {applyFunctions: ["irate", "sum"], bucket: null};
+  //collapsed objects of the collection's schema that reached the cap on
+  //promoted keys
+  case "@cbas-.@items.cbas_collection_column_promotion_capped_total":
+    return {applyFunctions: ["irate", "sum"], bucket: null};
 
   //Analytics service stats. Each must come down to one series per node, so
   //labelled metrics are summed (or maxed) over their labels. Histograms are
@@ -801,6 +815,109 @@ function getStatAdditionalConfig(statName) {
   case "@cbas.cbas_column_transform_seconds_total":
   case "@cbas.cbas_column_transform_rows_total":
     return {applyFunctions: ["irate", "sum"]};
+
+  //network traffic, by direction and channel: between Analytics nodes (data
+  //exchange, query results, messaging, and IPC with the cluster controller)
+  //and leaving the cluster (blob storage, external stores, DCP and Kafka).
+  //The peer label is summed away, so a chart shows each node's own traffic.
+  //Traffic between parts of one node's own process over loopback (peer
+  //"self": ingestion repartitioning, NC and CC in one process) never leaves
+  //the node, so the inter-node stats leave it out (peer != "self") and it is
+  //charted beside them as its own, self, line.
+  case "@cbas.cbas_network_self_sent":
+    return {metric: {name: "cbas_network_bytes_total", direction: "sent", peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_self_received":
+    return {metric: {name: "cbas_network_bytes_total", direction: "received", peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_internode_sent":
+    return {metric: {name: "cbas_network_bytes_total", direction: "sent", channel: "data|result|messaging|ipc",
+                     peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_external_sent":
+    return {metric: {name: "cbas_network_bytes_total", direction: "sent", channel: "remote_storage|external_storage|dcp|kafka"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_internode_received":
+    return {metric: {name: "cbas_network_bytes_total", direction: "received", channel: "data|result|messaging|ipc",
+                     peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_external_received":
+    return {metric: {name: "cbas_network_bytes_total", direction: "received", channel: "remote_storage|external_storage|dcp|kafka"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_data":
+    return {metric: {name: "cbas_network_bytes_total", channel: "data", peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_result":
+    return {metric: {name: "cbas_network_bytes_total", channel: "result", peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_messaging":
+    return {metric: {name: "cbas_network_bytes_total", channel: "messaging", peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_ipc":
+    return {metric: {name: "cbas_network_bytes_total", channel: "ipc", peer: "self"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_remote_storage":
+    return {metric: {name: "cbas_network_bytes_total", channel: "remote_storage"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_external_storage":
+    return {metric: {name: "cbas_network_bytes_total", channel: "external_storage"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_dcp":
+    return {metric: {name: "cbas_network_bytes_total", channel: "dcp"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_network_kafka":
+    return {metric: {name: "cbas_network_bytes_total", channel: "kafka"},
+            applyFunctions: ["irate", "sum"]};
+
+  //USING AI and external HTTP functions. USING AI is reported by the cluster
+  //controller alone; functions by every node that calls one.
+  case "@cbas.cbas_using_ai_tokens_prompt":
+    return {metric: {name: "cbas_using_ai_tokens_total", kind: "prompt"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_using_ai_tokens_completion":
+    return {metric: {name: "cbas_using_ai_tokens_total", kind: "completion"},
+            applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_using_ai_call_p95":
+    return cbasQuantile("cbas_using_ai_call_seconds", "p95");
+  case "@cbas.cbas_http_function_call_p95":
+    return cbasQuantile("cbas_http_function_call_duration_seconds", "p95");
+  case "@cbas.cbas_ingestion_status_request_p95":
+    return cbasQuantile("cbas_ingestion_status_request_seconds", "p95");
+  case "@cbas.cbas_ingestion_status_response_bytes_p95":
+    return cbasQuantile("cbas_ingestion_status_response_bytes", "p95");
+
+  //counters charted as a rate per node, summed over their labels
+  case "@cbas.cbas_spill_write_bytes_total":
+  case "@cbas.cbas_spill_read_bytes_total":
+  case "@cbas.cbas_spill_files_created_total":
+  case "@cbas.cbas_result_rows_total":
+  case "@cbas.cbas_result_bytes_total":
+  case "@cbas.cbas_flushed_bytes_total":
+  case "@cbas.cbas_merged_bytes_total":
+  case "@cbas.cbas_ingestion_memory_component_discards_total":
+  case "@cbas.cbas_ingestion_status_requests_total":
+  case "@cbas.cbas_http_function_calls_total":
+  case "@cbas.cbas_http_function_calls_failed_total":
+  case "@cbas.cbas_http_function_retries_total":
+  case "@cbas.cbas_http_function_rate_limited_total":
+  case "@cbas.cbas_using_ai_requests_total":
+  case "@cbas.cbas_using_ai_calls_refused_total":
+  case "@cbas.cbas_config_changes_total":
+  case "@cbas.cbas_config_live_apply_failures_total":
+  case "@cbas.cbas_rbac_user_grants_removed_total":
+  case "@cbas.cbas_cloud_access_writes_refused_total":
+    return {applyFunctions: ["irate", "sum"]};
+  case "@cbas.cbas_column_promotion_capped_total":
+    return {applyFunctions: ["irate"]};
+  //gauges summed over their labels; the catalog counts come from the
+  //cluster controller alone
+  case "@cbas.cbas_config_restart_pending":
+  case "@cbas.cbas_links":
+  case "@cbas.cbas_collections":
+  case "@cbas.cbas_indexes":
+  case "@cbas.cbas_views":
+  case "@cbas.cbas_udf_libraries":
+    return {applyFunctions: ["sum"]};
 
   case "@kv-.kv_ep_active_ahead_exceptions":
     return {metric: {name: "kv_ep_ahead_exceptions", state:"active"}, applyFunctions: ["irate"]};
@@ -1704,6 +1821,11 @@ function get764CompatDesc() {
             unit: "number/sec",
             title: "Files Filtered Out",
             desc: "Files per second that listings for the collection returned and then left out: directories, files the include or exclude patterns rejected, and files outside a dynamic prefix the query's filter allows. Only collections selected by the ingestionCollectionMetrics setting report it.",
+          },
+          "cbas_collection_column_promotion_capped_total": {
+            unit: "number/sec",
+            title: "Promotion Capped",
+            desc: "Collapsed objects per second in the collection's schema that stopped promoting keys because they reached storageColumnCollapsePromoteMaxTotal promoted keys. Only collections selected by the ingestionCollectionMetrics setting report it.",
           }
         }
       },
@@ -2050,6 +2172,276 @@ function get764CompatDesc() {
           unit: "bytes",
           title: "Spill Files Size",
           desc: "Bytes used by spill files from sorts, joins, groups and other operators that exceeded their memory. They share the disks holding the node's data.",
+        },
+
+        // network
+        "cbas_network_internode_sent": {
+          unit: "bytes/sec",
+          title: "Inter-node Bytes Sent",
+          desc: "Bytes per second the node sent to other Analytics nodes: data exchanged between operators, query results, messages and IPC with the cluster controller. Traffic within the node's own process is charted as Self Bytes instead.",
+        },
+        "cbas_network_internode_received": {
+          unit: "bytes/sec",
+          title: "Inter-node Bytes Received",
+          desc: "Bytes per second the node received from other Analytics nodes: data exchanged between operators, query results, messages and IPC with the cluster controller. Traffic within the node's own process is charted as Self Bytes instead.",
+        },
+        "cbas_network_external_sent": {
+          unit: "bytes/sec",
+          title: "External Bytes Sent",
+          desc: "Bytes per second the node sent outside the cluster: to blob storage, to external stores (COPY TO and listings), and to DCP and Kafka sources.",
+        },
+        "cbas_network_external_received": {
+          unit: "bytes/sec",
+          title: "External Bytes Received",
+          desc: "Bytes per second the node received from outside the cluster: from blob storage, from external stores, from DCP (as acknowledged under flow control) and from Kafka.",
+        },
+        "cbas_network_self_sent": {
+          unit: "bytes/sec",
+          title: "Self Bytes Sent (Same Process)",
+          desc: "Bytes per second the node sent to its own process over loopback, which never leave the node: data repartitioned between its own partitions, such as ingested records on their way to storage, and IPC between the node controller and the cluster controller on the controller's node.",
+        },
+        "cbas_network_self_received": {
+          unit: "bytes/sec",
+          title: "Self Bytes Received (Same Process)",
+          desc: "Bytes per second the node received from its own process over loopback, which never leave the node: data repartitioned between its own partitions, such as ingested records on their way to storage, and IPC between the node controller and the cluster controller on the controller's node.",
+        },
+        "cbas_network_data": {
+          unit: "bytes/sec",
+          title: "Network: Data Exchange",
+          desc: "Bytes per second sent and received for data exchanged between the operators of query and ingestion jobs on different nodes. Traffic within the node's own process is charted as Self Bytes instead.",
+        },
+        "cbas_network_result": {
+          unit: "bytes/sec",
+          title: "Network: Query Results",
+          desc: "Bytes per second sent and received for query results moved between nodes on their way to the client. Traffic within the node's own process is charted as Self Bytes instead.",
+        },
+        "cbas_network_messaging": {
+          unit: "bytes/sec",
+          title: "Network: Node Messaging",
+          desc: "Bytes per second sent and received for messages between Analytics nodes. Traffic within the node's own process is charted as Self Bytes instead.",
+        },
+        "cbas_network_ipc": {
+          unit: "bytes/sec",
+          title: "Network: Controller IPC",
+          desc: "Bytes per second sent and received for IPC between other nodes and the cluster controller. Traffic within the node's own process is charted as Self Bytes instead.",
+        },
+        "cbas_network_remote_storage": {
+          unit: "bytes/sec",
+          title: "Network: Blob Storage",
+          desc: "Bytes per second sent and received for reads and writes of the blob storage that holds the data.",
+        },
+        "cbas_network_external_storage": {
+          unit: "bytes/sec",
+          title: "Network: External Stores",
+          desc: "Bytes per second sent and received for reads, writes and listings of external stores, for external collections and COPY.",
+        },
+        "cbas_network_dcp": {
+          unit: "bytes/sec",
+          title: "Network: DCP",
+          desc: "Bytes per second sent and received for DCP streams from Couchbase links, as acknowledged under flow control.",
+        },
+        "cbas_network_kafka": {
+          unit: "bytes/sec",
+          title: "Network: Kafka",
+          desc: "Bytes per second sent and received for Kafka links' consumers.",
+        },
+
+        // spill, results and LSM write volume
+        "cbas_spill_write_bytes_total": {
+          unit: "bytes/sec",
+          title: "Spill Write Rate",
+          desc: "Bytes per second written to spill files by operators whose input did not fit in their memory.",
+        },
+        "cbas_spill_read_bytes_total": {
+          unit: "bytes/sec",
+          title: "Spill Read Rate",
+          desc: "Bytes per second read back from spill files. Reading more than was written means multi-pass merging or repeated partition reloads.",
+        },
+        "cbas_spill_files_created_total": {
+          unit: "number/sec",
+          title: "Spill Files Created",
+          desc: "Spill files created per second, of every kind: sorts, groups, joins, windows and the rest.",
+        },
+        "cbas_result_rows_total": {
+          unit: "number/sec",
+          title: "Result Rows",
+          desc: "Result rows per second the node returned to clients, in responses and in results fetched later through a result handle.",
+        },
+        "cbas_result_bytes_total": {
+          unit: "bytes/sec",
+          title: "Result Bytes",
+          desc: "Bytes per second of results the node returned to clients, one byte per character of the serialized results.",
+        },
+        "cbas_flushed_bytes_total": {
+          unit: "bytes/sec",
+          title: "LSM Flush Write Rate",
+          desc: "Bytes per second of disk components written by successful LSM flushes.",
+        },
+        "cbas_merged_bytes_total": {
+          unit: "bytes/sec",
+          title: "LSM Merge Write Rate",
+          desc: "Bytes per second of disk components written by successful LSM merges. Divided by the flush write rate, the write amplification of merging.",
+        },
+        "cbas_column_promotion_capped_total": {
+          unit: "number/sec",
+          title: "Promotion Capped",
+          desc: "Collapsed objects per second that stopped promoting keys because they reached storageColumnCollapsePromoteMaxTotal promoted keys.",
+        },
+        "cbas_ingestion_memory_component_discards_total": {
+          unit: "number/sec",
+          title: "Memory Component Discards",
+          desc: "Times per second the node discarded a partition's memory components after an ingestion frame failed part way through. Above 0 means ingestion is redoing work.",
+        },
+        "cbas_job_cores_reserved": {
+          unit: "number",
+          title: "Job Cores Reserved",
+          desc: "Cores of the cluster's job core budget reserved by admitted jobs. Jobs queue once it reaches the budget. Reported by the cluster controller.",
+        },
+        "cbas_job_cores_budget": {
+          unit: "number",
+          title: "Job Cores Budget",
+          desc: "Cores the cluster can reserve for jobs: the sum of each node's cores, times the cores multiplier. Reported by the cluster controller.",
+        },
+        "cbas_spill_files": {
+          unit: "number",
+          title: "Spill Files",
+          desc: "Number of spill files on the node's disks now, of every kind.",
+        },
+
+        // ingestion status endpoint
+        "cbas_ingestion_status_requests_total": {
+          unit: "number/sec",
+          title: "Ingestion Status Requests",
+          desc: "Requests per second for the ingestion status (/api/v1/status/ingestion) the node answered, whatever the result.",
+        },
+        "cbas_ingestion_status_request_p95": {
+          unit: "second",
+          title: "Ingestion Status Time (p95)",
+          desc: "95th percentile of the seconds a node took to answer an ingestion status request, end to end. With all nodes selected, the slowest node's.",
+        },
+        "cbas_ingestion_status_response_bytes_p95": {
+          unit: "bytes",
+          title: "Ingestion Status Size (p95)",
+          desc: "95th percentile of the size of the ingestion status bodies sent with a 200. Grows with the links and collections shown to the caller. With all nodes selected, the largest node's.",
+        },
+
+        // USING AI and external functions
+        "cbas_using_ai_requests_total": {
+          unit: "number/sec",
+          title: "USING AI Statements",
+          desc: "USING AI statements per second that reached the model, whatever the result. Reported by the cluster controller.",
+        },
+        "cbas_using_ai_calls_refused_total": {
+          unit: "number/sec",
+          title: "USING AI Calls Refused",
+          desc: "USING AI model calls per second that could not get a slot: the queue of waiting calls was full (23102) or no slot freed up in time (23108). Reported by the cluster controller.",
+        },
+        "cbas_using_ai_calls_in_flight": {
+          unit: "number",
+          title: "USING AI Calls in Flight",
+          desc: "USING AI model calls in flight now, against the limit charted beside it. Reported by the cluster controller.",
+        },
+        "cbas_using_ai_calls_max": {
+          unit: "number",
+          title: "USING AI Call Limit",
+          desc: "USING AI model calls that may be in flight at once; further calls wait for a slot. Reported by the cluster controller.",
+        },
+        "cbas_using_ai_calls_waiting": {
+          unit: "number",
+          title: "USING AI Calls Waiting",
+          desc: "USING AI model calls waiting for a slot. When the queue is full, a call is refused with 23102. Reported by the cluster controller.",
+        },
+        "cbas_using_ai_call_p95": {
+          unit: "second",
+          title: "USING AI Call Time (p95)",
+          desc: "95th percentile of the seconds a USING AI model call took, retries included, not counting the wait for a slot. Reported by the cluster controller.",
+        },
+        "cbas_using_ai_tokens_prompt": {
+          unit: "number/sec",
+          title: "USING AI Prompt Tokens",
+          desc: "Prompt tokens per second the model providers reported for USING AI calls. Reported by the cluster controller.",
+        },
+        "cbas_using_ai_tokens_completion": {
+          unit: "number/sec",
+          title: "USING AI Completion Tokens",
+          desc: "Completion tokens per second the model providers reported for USING AI calls, a thinking model's thinking included. Reported by the cluster controller.",
+        },
+        "cbas_http_function_calls_total": {
+          unit: "number/sec",
+          title: "Function Calls",
+          desc: "Calls per second of external HTTP functions, cancelled ones included. A call is one evaluation, with its retries.",
+        },
+        "cbas_http_function_calls_failed_total": {
+          unit: "number/sec",
+          title: "Function Calls Failed",
+          desc: "Calls per second of external HTTP functions that failed: an error status, a timeout, or throttling that outlasted the retries.",
+        },
+        "cbas_http_function_retries_total": {
+          unit: "number/sec",
+          title: "Function Retries",
+          desc: "Requests per second to external HTTP functions sent again because the endpoint throttled them.",
+        },
+        "cbas_http_function_rate_limited_total": {
+          unit: "number/sec",
+          title: "Function Calls Rate Limited",
+          desc: "Requests per second to external HTTP functions that the node's own rate limit delayed.",
+        },
+        "cbas_http_function_call_p95": {
+          unit: "second",
+          title: "Function Call Time (p95)",
+          desc: "95th percentile of the seconds a call of an external HTTP function took, retries included. With all nodes selected, the slowest node's.",
+        },
+
+        // catalog and configuration
+        "cbas_links": {
+          unit: "number",
+          title: "Links",
+          desc: "Number of links, of every type. Reported by the cluster controller. Recomputed after each DDL statement.",
+        },
+        "cbas_collections": {
+          unit: "number",
+          title: "Collections",
+          desc: "Number of Analytics collections, of every kind. Reported by the cluster controller. Recomputed after each DDL statement.",
+        },
+        "cbas_indexes": {
+          unit: "number",
+          title: "Indexes",
+          desc: "Number of secondary indexes, of every kind. Reported by the cluster controller.",
+        },
+        "cbas_views": {
+          unit: "number",
+          title: "Views",
+          desc: "Number of views, typed or not. Reported by the cluster controller.",
+        },
+        "cbas_udf_libraries": {
+          unit: "number",
+          title: "UDF Libraries",
+          desc: "Number of UDF libraries, Java and Python. Reported by the cluster controller.",
+        },
+        "cbas_config_restart_pending": {
+          unit: "number",
+          title: "Options Awaiting Restart",
+          desc: "Options whose stored value is not yet in effect on the node because only a restart applies it. A value that stays above 0 means a restart is owed.",
+        },
+        "cbas_config_changes_total": {
+          unit: "number/sec",
+          title: "Configuration Changes",
+          desc: "Options changed per second through the configuration API on the node.",
+        },
+        "cbas_config_live_apply_failures_total": {
+          unit: "number/sec",
+          title: "Configuration Apply Failures",
+          desc: "Live configuration changes per second the node failed to apply, leaving the previous value in effect.",
+        },
+        "cbas_rbac_user_grants_removed_total": {
+          unit: "number/sec",
+          title: "User Grants Removed",
+          desc: "Times per second every privilege and role granted to a user was removed: an id mismatch, a user the cluster manager no longer knows, or a purge. Reported by the cluster controller.",
+        },
+        "cbas_cloud_access_writes_refused_total": {
+          unit: "number/sec",
+          title: "Blob Writes Refused",
+          desc: "Writes per second to blob storage refused because write access could not be verified.",
         },
 
         // blob storage

@@ -30,7 +30,7 @@ export default "mnStatisticsNewService";
 
 //Bump when presetScenario() changes: a profile saved with an older version
 //has its preset dashboards replaced on load, and keeps the user's own.
-const PRESET_VERSION = 4;
+const PRESET_VERSION = 5;
 
 angular
   .module('mnStatisticsNewService', [
@@ -825,6 +825,9 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
          "@cbas.cbas_column_mega_leaf_nodes_skipped_min_max",
          "@cbas.cbas_column_mega_leaf_nodes_skipped_value_filter"],
         ["@cbas.cbas_column_pages_read", "@cbas.cbas_column_pages_skipped"],
+        //what the queries returned to their clients
+        ["@cbas.cbas_result_rows_total"],
+        ["@cbas.cbas_result_bytes_total"],
         //every node takes HTTP, so these are per node
         ["@cbas.cbas_http_requests_total"],
         ["@cbas.cbas_queued_http_requests_size"],
@@ -833,8 +836,12 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
       cbasGroup("Jobs and Memory", [
         totalChart(["@cbas.cbas_queued_jobs", "@cbas.cbas_running_jobs"]),
         ["@cbas.cbas_job_memory_reserved_bytes", "@cbas.cbas_job_memory_budget_bytes"],
+        ["@cbas.cbas_job_cores_reserved", "@cbas.cbas_job_cores_budget"],
         ["@cbas.cbas_job_admission_wait_p95"],
         ["@cbas.cbas_spill_used_bytes"],
+        //operators whose input did not fit in their memory
+        ["@cbas.cbas_spill_write_bytes_total", "@cbas.cbas_spill_read_bytes_total"],
+        ["@cbas.cbas_spill_files_created_total"],
         //each node's, then the sums over the nodes
         ["@cbas.cbas_heap_memory_used_bytes"],
         ["@cbas.cbas_heap_memory_used_bytes", "@cbas.cbas_heap_memory_max_bytes"],
@@ -856,7 +863,12 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas.cbas_stream_consumer_lag_records"],
         ["@cbas.cbas_stream_dead_letter_records_total"],
         ["@cbas.cbas_ingestion_blocked_seconds_total"],
-        ["@cbas.cbas_ingestion_reconnects_total"]
+        ["@cbas.cbas_ingestion_reconnects_total"],
+        ["@cbas.cbas_ingestion_memory_component_discards_total"],
+        //the /api/v1/status/ingestion endpoint the workbench polls
+        ["@cbas.cbas_ingestion_status_requests_total"],
+        ["@cbas.cbas_ingestion_status_request_p95"],
+        ["@cbas.cbas_ingestion_status_response_bytes_p95"]
       ]),
       //COPY statements and the listings of external stores. The page's Link
       //picker narrows all but the COPY time, which has no link label
@@ -882,6 +894,7 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas-.@items.cbas_collection_column_object_collapses_total"],
         ["@cbas-.@items.cbas_collection_column_columns"],
         ["@cbas-.@items.cbas_collection_column_schema_bytes"],
+        ["@cbas-.@items.cbas_collection_column_promotion_capped_total"],
         ["@cbas-.@items.cbas_collection_copy_documents_total"],
         ["@cbas-.@items.cbas_collection_external_files_listed_total",
          "@cbas-.@items.cbas_collection_external_files_filtered_total"]
@@ -901,6 +914,8 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas.cbas_lsm_disk_components_max"],
         ["@cbas.cbas_lsm_merge_backlog_components"],
         ["@cbas.cbas_flush_p95", "@cbas.cbas_merge_p95"],
+        //their ratio is the write amplification of merging
+        ["@cbas.cbas_flushed_bytes_total", "@cbas.cbas_merged_bytes_total"],
         ["@cbas.cbas_failed_flush_ops_total", "@cbas.cbas_failed_merge_ops_total"],
         //schemas whose field names behave like keys: what collapsed, and
         //what came back out as columns
@@ -909,7 +924,8 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
          "@cbas.cbas_column_collapses_sparsity",
          "@cbas.cbas_column_collapses_growing_children"],
         ["@cbas.cbas_column_keys_promoted_total",
-         "@cbas.cbas_column_promotion_stopped_total"],
+         "@cbas.cbas_column_promotion_stopped_total",
+         "@cbas.cbas_column_promotion_capped_total"],
         ["@cbas.cbas_column_columns_max"],
         ["@cbas.cbas_column_schema_max_bytes"],
         ["@cbas.cbas_column_transform_seconds_total"],
@@ -921,7 +937,53 @@ function mnStatisticsNewServiceFactory($http, mnServersService, mnPoller, $rootS
         ["@cbas.cbas_remote_storage_request_errors_total"],
         ["@cbas.cbas_remote_storage_read_requests_throttled_total",
          "@cbas.cbas_remote_storage_write_requests_throttled_total"],
-        ["@cbas.cbas_cloud_access_refresh_p95"]
+        ["@cbas.cbas_cloud_access_refresh_p95"],
+        ["@cbas.cbas_cloud_access_writes_refused_total"]
+      ]),
+      //each node's traffic: between the Analytics nodes, and leaving the
+      //cluster, then each by channel over both directions; and what a node
+      //exchanges with its own process, which is not between nodes, as a self
+      //line beside each direction
+      cbasGroup("Network", [
+        ["@cbas.cbas_network_internode_sent", "@cbas.cbas_network_self_sent"],
+        ["@cbas.cbas_network_internode_received", "@cbas.cbas_network_self_received"],
+        ["@cbas.cbas_network_external_sent"],
+        ["@cbas.cbas_network_external_received"],
+        ["@cbas.cbas_network_data",
+         "@cbas.cbas_network_result",
+         "@cbas.cbas_network_messaging",
+         "@cbas.cbas_network_ipc"],
+        ["@cbas.cbas_network_remote_storage",
+         "@cbas.cbas_network_external_storage",
+         "@cbas.cbas_network_dcp",
+         "@cbas.cbas_network_kafka"]
+      ]),
+      //USING AI runs on the cluster controller; functions on every node
+      cbasGroup("USING AI and Functions", [
+        totalChart(["@cbas.cbas_using_ai_requests_total"]),
+        totalChart(["@cbas.cbas_using_ai_calls_in_flight",
+                    "@cbas.cbas_using_ai_calls_max",
+                    "@cbas.cbas_using_ai_calls_waiting"]),
+        totalChart(["@cbas.cbas_using_ai_calls_refused_total"]),
+        ["@cbas.cbas_using_ai_call_p95"],
+        totalChart(["@cbas.cbas_using_ai_tokens_prompt",
+                    "@cbas.cbas_using_ai_tokens_completion"]),
+        ["@cbas.cbas_http_function_calls_total"],
+        ["@cbas.cbas_http_function_calls_failed_total",
+         "@cbas.cbas_http_function_retries_total",
+         "@cbas.cbas_http_function_rate_limited_total"],
+        ["@cbas.cbas_http_function_call_p95"]
+      ]),
+      //what the catalog holds, from the cluster controller, and options
+      //changed or waiting on a restart
+      cbasGroup("Catalog and Configuration", [
+        totalChart(["@cbas.cbas_links"]),
+        totalChart(["@cbas.cbas_collections"]),
+        totalChart(["@cbas.cbas_indexes", "@cbas.cbas_views", "@cbas.cbas_udf_libraries"]),
+        ["@cbas.cbas_config_restart_pending"],
+        ["@cbas.cbas_config_changes_total",
+         "@cbas.cbas_config_live_apply_failures_total"],
+        totalChart(["@cbas.cbas_rbac_user_grants_removed_total"])
       ])
     ];
   }

@@ -44,6 +44,7 @@ const SCHEMA_BYTES = "@cbas-.@items.cbas_collection_column_schema_bytes";
 const COPIED_IN = "@cbas-.@items.cbas_collection_copy_documents_total";
 const LISTED = "@cbas-.@items.cbas_collection_external_files_listed_total";
 const FILTERED = "@cbas-.@items.cbas_collection_external_files_filtered_total";
+const CAPPED = "@cbas-.@items.cbas_collection_column_promotion_capped_total";
 
 var counter = 0;
 
@@ -396,7 +397,7 @@ export default [
     ok(group, 'the preset has the collection group');
     equal(JSON.stringify(group.map(function (chart) { return Object.keys(chart.stats); })),
           JSON.stringify([[RECORDS], [LAG], [SEQNO_LAG], [INGESTED, TO_INGEST],
-                          [COLLAPSES], [COLUMNS], [SCHEMA_BYTES], [COPIED_IN],
+                          [COLLAPSES], [COLUMNS], [SCHEMA_BYTES], [CAPPED], [COPIED_IN],
                           [LISTED, FILTERED]]));
   }],
 
@@ -731,7 +732,8 @@ export default [
     ["Cluster Overview", "Node Overview",
      "Requests", "Jobs and Memory", "Ingestion", "External Data",
      "Collections", "Storage",
-     "Blob Storage"].forEach(function (name) {
+     "Blob Storage", "Network", "USING AI and Functions",
+     "Catalog and Configuration"].forEach(function (name) {
       ok(groups[name] && groups[name].length, name + ' is in the preset');
     });
     // the console is the product, so a group name need not repeat it
@@ -787,7 +789,8 @@ export default [
           JSON.stringify(["Cluster Overview", "Node Overview"]));
     equal(JSON.stringify(groupNames(scenarios[1])),
           JSON.stringify(["Requests", "Jobs and Memory", "Ingestion", "External Data",
-                          "Collections", "Storage", "Blob Storage"]));
+                          "Collections", "Storage", "Blob Storage", "Network",
+                          "USING AI and Functions", "Catalog and Configuration"]));
     scenarios.forEach(function (one) { ok(one.preset, one.name + ' is a preset'); });
   }],
 
@@ -1026,6 +1029,99 @@ export default [
     })[0];
     equal(dotnet.value, "dotnet");
     equal(dotnet.operator, undefined, 'a single family is an exact match');
+  }],
+
+  ['network traffic is split by direction, and by channel matched by pattern', function () {
+    var labelOf = function (cfg, label) {
+      return cfg.metric.filter(function (one) { return one.label === label; })[0];
+    };
+    [["@cbas.cbas_network_internode_sent", "sent", ["data", "result", "messaging", "ipc"]],
+     ["@cbas.cbas_network_internode_received", "received", ["data", "result", "messaging", "ipc"]],
+     ["@cbas.cbas_network_external_sent", "sent", ["remote_storage", "external_storage", "dcp", "kafka"]],
+     ["@cbas.cbas_network_external_received", "received", ["remote_storage", "external_storage", "dcp", "kafka"]]
+    ].forEach(function (c) {
+      var cfg = packOne(c[0]);
+      equal(labelsOf(cfg).name, "cbas_network_bytes_total", c[0]);
+      equal(labelsOf(cfg).direction, c[1], c[0]);
+      var channel = labelOf(cfg, "channel");
+      equal(channel.operator, "=~", c[0] + ' matches its channels by pattern');
+      ["data", "result", "messaging", "ipc", "remote_storage", "external_storage", "dcp", "kafka"]
+        .forEach(function (one) {
+          equal(new RegExp("^(" + channel.value + ")$").test(one), c[2].indexOf(one) >= 0,
+                c[0] + ' and channel ' + one);
+        });
+      // between nodes only: a node's traffic with its own process is not
+      var peer = labelOf(cfg, "peer");
+      if (/internode/.test(c[0])) {
+        equal(peer.value, "self", c[0]);
+        equal(peer.operator, "!=", c[0] + ' leaves out the same-process traffic');
+      } else {
+        equal(peer, undefined, c[0] + ' leaving the cluster has no peer to filter');
+      }
+      // the peer label is summed away into one rate per node
+      equal(JSON.stringify(cfg.applyFunctions), '["irate","sum"]', c[0]);
+      equal(describedAt(c[0]).unit, "bytes/sec", c[0]);
+    });
+    var dcp = packOne("@cbas.cbas_network_dcp");
+    equal(labelOf(dcp, "channel").value, "dcp");
+    equal(labelOf(dcp, "channel").operator, undefined, 'one channel is an exact match');
+    equal(labelsOf(dcp).direction, undefined, 'both directions');
+    ["data", "result", "messaging", "ipc"].forEach(function (one) {
+      var peer = labelOf(packOne("@cbas.cbas_network_" + one), "peer");
+      equal(peer.value + peer.operator, "self!=", one + ' is between nodes only');
+    });
+    equal(labelOf(dcp, "peer"), undefined);
+  }],
+
+  ["a node's traffic with its own process is a self line beside each direction", function () {
+    var labelOf = function (cfg, label) {
+      return cfg.metric.filter(function (one) { return one.label === label; })[0];
+    };
+    ["sent", "received"].forEach(function (direction) {
+      var self = packOne("@cbas.cbas_network_self_" + direction);
+      equal(labelsOf(self).name, "cbas_network_bytes_total");
+      equal(labelOf(self, "peer").value, "self", direction);
+      equal(labelOf(self, "peer").operator, undefined, direction + ' is only the same-process traffic');
+      equal(labelsOf(self).direction, direction);
+      equal(labelOf(self, "channel"), undefined, direction + ' over every channel');
+      equal(JSON.stringify(self.applyFunctions), '["irate","sum"]', direction);
+    });
+    var network = presetGroups()["Network"].map(function (chart) {
+      return Object.keys(chart.stats).join();
+    });
+    ok(network.indexOf("@cbas.cbas_network_internode_sent,@cbas.cbas_network_self_sent") >= 0,
+       'sent to other nodes and to self on one chart');
+    ok(network.indexOf("@cbas.cbas_network_internode_received,@cbas.cbas_network_self_received") >= 0,
+       'received from other nodes and from self on one chart');
+  }],
+
+  ['USING AI tokens are split by kind, and its calls are a quantile', function () {
+    equal(labelsOf(packOne("@cbas.cbas_using_ai_tokens_prompt")).kind, "prompt");
+    equal(labelsOf(packOne("@cbas.cbas_using_ai_tokens_completion")).kind, "completion");
+    [["@cbas.cbas_using_ai_call_p95", "cbas_using_ai_call_seconds_bucket"],
+     ["@cbas.cbas_http_function_call_p95", "cbas_http_function_call_duration_seconds_bucket"],
+     ["@cbas.cbas_ingestion_status_request_p95", "cbas_ingestion_status_request_seconds_bucket"],
+     ["@cbas.cbas_ingestion_status_response_bytes_p95", "cbas_ingestion_status_response_bytes_bucket"]
+    ].forEach(function (c) {
+      var cfg = packOne(c[0]);
+      equal(labelsOf(cfg).name, c[1]);
+      equal(JSON.stringify(cfg.applyFunctions), '["rate","sum","p95"]', c[0]);
+    });
+  }],
+
+  ['the catalog and owed restarts are summed over their labels', function () {
+    ["@cbas.cbas_links", "@cbas.cbas_collections", "@cbas.cbas_indexes",
+     "@cbas.cbas_views", "@cbas.cbas_udf_libraries",
+     "@cbas.cbas_config_restart_pending"].forEach(function (stat) {
+      equal(JSON.stringify(packOne(stat).applyFunctions), '["sum"]', stat);
+    });
+    ["@cbas.cbas_spill_write_bytes_total", "@cbas.cbas_spill_files_created_total",
+     "@cbas.cbas_using_ai_calls_refused_total", "@cbas.cbas_http_function_calls_failed_total",
+     "@cbas.cbas_config_live_apply_failures_total",
+     "@cbas.cbas_ingestion_status_requests_total"].forEach(function (stat) {
+      equal(JSON.stringify(packOne(stat).applyFunctions), '["irate","sum"]', stat);
+    });
+    equal(JSON.stringify(packOne(CAPPED).applyFunctions), '["irate","sum"]');
   }],
 
   ['column storage is charted under Storage and Requests', function () {
