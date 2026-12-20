@@ -28,6 +28,22 @@ import test_cbas_dialogs
 # (name, file, text to find, what to replace it with). The name says what the
 # product would then do wrong, not which line moved.
 MUTATIONS = [
+    ('testing a link saves it',
+     'cw_query_service.js',
+     """    data.validateOnly = true;
+""",
+     ''),
+
+    ('a link test result outlives an edit to the form it described',
+     'cw_cbas_controller.js',
+     """    linkDialogScope.$watch('options', retireLinkTest, true);""",
+     ''),
+
+    ('a link test of an edit is sent as a new link',
+     'cw_query_service.js',
+     """      method: linkDialogScope.is_new ? "POST" : "PUT",""",
+     """      method: "POST","""),
+
     ('a vending catalog no longer says so in its DDL',
      'cw_query_service.js',
      """    if (options.vendedCredentials) {

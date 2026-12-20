@@ -73,6 +73,23 @@ function saveLink(env) {
   return sent;
 }
 
+// The request a link dialog's Test Connection sends, which the server answers
+// with `answer`: a response body, or a rejection built with env.$q.reject.
+function testLink(env, answer) {
+  let sent = null;
+  env.onHttp(function (config) {
+    if (config.url.indexOf("/_p/cbas/api/v1/link/") === 0) {
+      sent = config;
+      return answer && answer.then ? answer : env.$q.resolve({data: answer || {status: "success", checks: []}});
+    }
+    return undefined;
+  });
+  env.scope.testLink();
+  env.digest();
+  ok(sent, 'no link request was sent');
+  return sent;
+}
+
 // The edit dialog for an HTTP link that the server describes as `stored`.
 function editHttpLink(stored) {
   const env = makeEnv();
@@ -689,6 +706,95 @@ export default [
     equal(editHttpLink({endpoint: ENDPOINT}).render().querySelector('#http_hidden_headers'), null,
           'a link without headers');
     equal(linkDialog("http").render().querySelector('#http_hidden_headers'), null, 'a new link');
+  }],
+
+  ['testing a link sends what Save would, marked as a test that saves nothing', function () {
+    const env = linkDialog("http");
+    env.scope.options.link_name = "api";
+    env.scope.options.http_link.endpoint = ENDPOINT;
+    const saved = saveLink(env);
+    const tested = testLink(env);
+    equal(tested.method, "POST");
+    equal(tested.url, saved.url);
+    equal(tested.data.validateOnly, true, 'without it the test creates the link');
+    equal(JSON.stringify(Object.assign({}, tested.data, {validateOnly: undefined})), JSON.stringify(saved.data),
+          'a test of anything but what Save sends says nothing about the saved link');
+
+    const edit = editHttpLink({endpoint: ENDPOINT});
+    equal(testLink(edit).method, "PUT", 'testing an edit as a new link fails on the name');
+  }],
+
+  ['a link test names a place to reach only for an object store, and only when one is given', function () {
+    for (const [type] of CLOUD_LINKS) {
+      const env = linkDialog(type);
+      env.scope.options.link_name = "store";
+      const bare = testLink(env).data;
+      ["testTarget", "testPath", "testWrite"].forEach(function (field) {
+        ok(!(field in bare), type + ' sent ' + field + ' with no target');
+      });
+
+      env.scope.linkTest.target = "data";
+      env.scope.linkTest.path = "in/";
+      env.scope.linkTest.write = true;
+      env.digest();
+      const aimed = testLink(env).data;
+      equal(aimed.testTarget, "data", type);
+      equal(aimed.testPath, "in/", type);
+      equal(aimed.testWrite, true, type);
+      ok(env.render().querySelector('#link_test_target'), type + ' offers no target field');
+    }
+
+    const kafka = linkDialog("kafka");
+    kafka.scope.options.link_name = "stream";
+    // left over from another type's dialog; a Kafka link has nothing of the kind
+    kafka.scope.linkTest.target = "data";
+    kafka.digest();
+    ok(!("testTarget" in testLink(kafka).data), 'a target was sent for a Kafka link');
+    equal(kafka.render().querySelector('#link_test_target'), null, 'a Kafka link offers a target field');
+  }],
+
+  ['a link test result shows each check, and is withdrawn when the form changes', function () {
+    const env = linkDialog("s3");
+    env.scope.options.link_name = "store";
+    env.digest();
+    testLink(env, {status: "failure", checks: [
+      {name: "authenticate", status: "ok", msg: "connected"},
+      {name: "read", status: "failed", code: 24086, msg: "NoSuchBucket"}]});
+    const shown = env.render().querySelector('#link_test_result');
+    ok(shown, 'the result is not shown');
+    contains(shown.textContent, "Connection test failed");
+    contains(shown.textContent, "Read: NoSuchBucket");
+    contains(shown.textContent, "Authenticate: connected");
+
+    env.scope.options.s3_link.region = "eu-west-1";
+    env.digest();
+    equal(env.scope.linkTest.result, null, 'the result of the form as it was still stands');
+    equal(env.render().querySelector('#link_test_result'), null);
+
+    testLink(env, {status: "inconclusive", checks: []});
+    contains(env.render().querySelector('#link_test_result').textContent, "inconclusive");
+    env.scope.linkTest.target = "data";
+    env.digest();
+    equal(env.scope.linkTest.result, null, 'a result for another target still stands');
+  }],
+
+  ['a link test that could not run says why, and an answer to a withdrawn test is dropped', function () {
+    const env = linkDialog("s3");
+    env.scope.options.link_name = "store";
+    env.digest();
+    testLink(env, env.$q.reject({status: 503, data: {errors: [{msg: "too many link tests"}]}}));
+    contains(env.scope.linkTest.error, "too many link tests");
+    equal(env.scope.linkTest.running, false);
+
+    const late = env.$q.defer();
+    testLink(env, late.promise);
+    equal(env.scope.linkTest.running, true);
+    env.scope.options.s3_link.region = "eu-west-1";
+    env.digest();
+    equal(env.scope.linkTest.running, false, 'the button stays disabled for a test nobody is waiting on');
+    late.resolve({data: {status: "success", checks: []}});
+    env.digest();
+    equal(env.scope.linkTest.result, null, 'a result for the form as it was is shown against the form as it is');
   }],
 
   ['a header line without a colon keeps the link from being saved', function () {
