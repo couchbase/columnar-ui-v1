@@ -532,6 +532,26 @@ MUTATIONS = [
      """        <div class="formrow" ng-if="!azureEndpointIsHttp">""",
      """        <div class="formrow" ng-if="false">"""),
 
+    ('Azure managed identity is offered only in developer preview',
+     'cw_cbas_link_dialog.html',
+     """<option value="managedidentity">Managed Identity</option>""",
+     """<option ng-if="isDeveloperPreview()" value="managedidentity">Managed Identity</option>"""),
+
+    ('Azure client secret is offered only in developer preview',
+     'cw_cbas_link_dialog.html',
+     """<option value="clientsecret">Client Secret</option>""",
+     """<option ng-if="isDeveloperPreview()" value="clientsecret">Client Secret</option>"""),
+
+    ('editing an Azure managed identity link leaves its method blank',
+     'cw_query_service.js',
+     """        scope.azure_link.auth_type = "managedidentity";\n""",
+     ''),
+
+    ('editing an anonymous Azure link keeps whatever method the dialog had',
+     'cw_query_service.js',
+     """scope.azure_link.auth_type = "anonymous";""",
+     """scope.azure_link_auth_type = "anonymous";"""),
+
     ('a GCS link over plain http still offers to disable SSL verification',
      'cw_cbas_link_dialog.html',
      """        <div class="formrow" ng-if="!gcsEndpointIsHttp">""",

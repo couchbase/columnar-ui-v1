@@ -29,6 +29,18 @@ const CLOUD_LINKS = [["s3", "s3_link", "s3_disable_ssl_verify"],
                      ["azuredatalake", "azure_link", "azure_disable_ssl_verify"],
                      ["gcs", "gcs_link", "gcs_disable_ssl_verify"]];
 
+const AZURE_LINKS = ["azureblob", "azuredatalake"];
+
+// Each Azure authentication method: what the server returns for a link that
+// uses it, the dialog's value for it, and the label the dropdown shows.
+const AZURE_AUTH_METHODS = [
+  [{accountName: "acct", accountKey: "<redacted sensitive entry>"}, "sharedkey", "Shared Key"],
+  [{sharedAccessSignature: "<redacted sensitive entry>"}, "sharedaccesssignature", "Shared Access Signature"],
+  [{managedIdentity: true}, "managedidentity", "Managed Identity"],
+  [{managedIdentity: true, clientId: "c"}, "managedidentity", "Managed Identity"],
+  [{clientId: "c", tenantId: "t", clientSecret: "<redacted sensitive entry>"}, "clientsecret", "Client Secret"],
+  [{}, "anonymous", "Anonymous (No credentials/authentication)"]];
+
 // A new link dialog of `type`, opened and ready to fill in.
 function linkDialog(type) {
   const env = makeEnv();
@@ -559,6 +571,68 @@ export default [
       // the server omits the property when it is false
       env.cwQueryService.convertAPIdataToDialogScope({type: type}, env.scope.options);
       equal(env.scope.options[link].disable_ssl_verify, false, type + ' omitted');
+    }
+  }],
+
+  ['Azure links offer every authentication method outside developer preview', function () {
+    for (const type of AZURE_LINKS) {
+      const env = linkDialog(type);
+      ok(!env.scope.isDeveloperPreview(), 'the cluster is not in developer preview, as it ships');
+      const offered = Array.from(env.render().querySelectorAll('#azure_auth_type option'))
+        .map(option => option.value);
+      for (const method of AZURE_AUTH_METHODS.map(method => method[1])) {
+        ok(offered.indexOf(method) >= 0, type + ' offers ' + method + ', got ' + JSON.stringify(offered));
+      }
+    }
+  }],
+
+  ['editing an Azure link shows the authentication method it was created with', function () {
+    for (const type of AZURE_LINKS) {
+      for (const [stored, method, label] of AZURE_AUTH_METHODS) {
+        const env = linkDialog(type);
+        // start from another method, so a link that sets none has to reset it
+        env.scope.options.azure_link.auth_type = method === "clientsecret" ? "sharedkey" : "clientsecret";
+        env.cwQueryService.convertAPIdataToDialogScope(
+          Object.assign({type: type, endpoint: "https://acct.blob.core.windows.net"}, stored),
+          env.scope.options);
+        env.digest();
+        equal(env.scope.options.azure_link.auth_type, method, type + ' ' + JSON.stringify(stored));
+        const select = env.render().querySelector('#azure_auth_type');
+        equal(select.value, method, type + ': the dropdown is blank for ' + method);
+        equal(select.selectedOptions[0].textContent.trim(), label, type + ' ' + method);
+      }
+    }
+  }],
+
+  ['an Azure managed identity link sends no secret, and a client secret link sends all three ids', function () {
+    for (const type of AZURE_LINKS) {
+      const sent = {};
+      for (const [method, fields] of [["managedidentity", {client_id: ""}],
+                                      ["managedidentity", {client_id: "c"}],
+                                      ["clientsecret", {client_id: "c", tenant_id: "t", client_secret: "s"}]]) {
+        const env = linkDialog(type);
+        env.onHttp(function (config) { sent[method + fields.client_id] = config.data; return env.$q.resolve({data: {}}); });
+        env.scope.options.link_name = "l";
+        env.scope.options.azure_link.endpoint = "https://acct.blob.core.windows.net";
+        env.scope.options.azure_link.auth_type = method;
+        Object.assign(env.scope.options.azure_link, fields);
+        env.cwQueryService.createLink(env.scope.options);
+        env.digest();
+      }
+      const systemAssigned = sent["managedidentity"], userAssigned = sent["managedidentityc"];
+      const secret = sent["clientsecretc"];
+      ok(systemAssigned && userAssigned && secret, type + ': a request was not sent');
+      equal(systemAssigned.managedIdentity, true, type);
+      ok(!("clientId" in systemAssigned), type + ': a system-assigned identity sends no client id');
+      equal(userAssigned.managedIdentity, true, type);
+      equal(userAssigned.clientId, "c", type + ': a user-assigned identity names its client id');
+      for (const body of [systemAssigned, userAssigned]) {
+        ok(!("tenantId" in body) && !("clientSecret" in body), type + ': the server refuses these with managedIdentity');
+      }
+      equal(secret.clientId, "c", type);
+      equal(secret.tenantId, "t", type);
+      equal(secret.clientSecret, "s", type);
+      ok(!("managedIdentity" in secret), type + ': a client secret link is not a managed identity one');
     }
   }],
 
