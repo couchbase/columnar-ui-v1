@@ -753,6 +753,41 @@ export default [
     equal(kafka.render().querySelector('#link_test_target'), null, 'a Kafka link offers a target field');
   }],
 
+  ['a remote link test can name a bucket and collection, and asks about write access without writing', function () {
+    const env = linkDialog("couchbase");
+    env.scope.options.link_name = "remote";
+    env.scope.linkTest.target = "travel";
+    env.scope.linkTest.path = "inventory.hotel";
+    env.scope.linkTest.write = true;
+    env.digest();
+    const aimed = testLink(env).data;
+    equal(aimed.testTarget, "travel");
+    equal(aimed.testPath, "inventory.hotel");
+    equal(aimed.testWrite, true);
+    const page = env.render();
+    equal(page.querySelector('#link_test_path').placeholder, "scope.collection (optional)");
+    contains(page.querySelector('label[for=link_test_write]').textContent, "nothing is written");
+  }],
+
+  ['an HTTP link test can name a URL, and offers neither a path nor a write test', function () {
+    const env = linkDialog("http");
+    env.scope.options.link_name = "api";
+    env.scope.options.http_link.endpoint = ENDPOINT;
+    env.scope.linkTest.target = "https://catalog.example.com/v1/config";
+    // left over from another type's dialog
+    env.scope.linkTest.path = "in/";
+    env.scope.linkTest.write = true;
+    env.digest();
+    const aimed = testLink(env).data;
+    equal(aimed.testTarget, "https://catalog.example.com/v1/config");
+    ok(!("testPath" in aimed), 'a path was sent for an HTTP link');
+    ok(!("testWrite" in aimed), 'a write test was asked of an HTTP link, which the server skips');
+    const page = env.render();
+    ok(page.querySelector('#link_test_target'), 'an HTTP link offers no URL to test');
+    equal(page.querySelector('#link_test_path'), null, 'an HTTP link offers a path');
+    equal(page.querySelector('#link_test_write'), null, 'an HTTP link offers a write test');
+  }],
+
   ['a link test result shows each check, and is withdrawn when the form changes', function () {
     const env = linkDialog("s3");
     env.scope.options.link_name = "store";
