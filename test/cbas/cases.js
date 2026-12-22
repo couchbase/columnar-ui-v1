@@ -838,6 +838,54 @@ export default [
     equal(aimed.testPath, "inventory.hotel");
   }],
 
+  ['a test of an edited link offers where its collections read from, and tests none of them unasked', function () {
+    const env = linkDialog("s3");
+    env.scope.options.link_name = "store";
+    env.digest();
+    const places = [{target: "data", path: "in/", collections: ["sales.raw", "sales.returns", "sales.eu"]},
+                    {target: "archive", path: "", collections: ["old"]}];
+    const sent = openLinkTest(env, function () {
+      return {status: "success", checks: [], inUse: places};
+    });
+    equal(sent.length, 1);
+    ok(!("testTarget" in sent[0].data), 'a place in use was tested as the dialog opened');
+    ok(!("testInUse" in sent[0].data), 'every place in use was tested as the dialog opened');
+    let page = env.render();
+    const offered = Array.from(page.querySelectorAll('#link_test_in_use option')).map(o => o.textContent);
+    equal(JSON.stringify(offered), JSON.stringify(["None: name what to test below",
+      "sales.raw, sales.returns and 1 more: data/in/", "old: archive"]));
+
+    env.scope.linkTest.from = env.scope.linkTest.inUse[0];
+    env.digest();
+    equal(env.scope.linkTest.target, "data", 'choosing a place does not aim the test at it');
+    equal(env.scope.linkTest.path, "in/");
+    const aimed = testLink(env, {status: "success", checks: []}).data;
+    equal(aimed.testTarget, "data");
+    equal(aimed.testPath, "in/");
+    ok(env.render().querySelector('#link_test_in_use'), 'the places are withdrawn by a test that does not list them');
+
+    env.scope.linkTest.from = null;
+    env.digest();
+    equal(env.scope.linkTest.target, null, 'choosing none leaves the place filled in');
+    equal(env.scope.linkTest.path, null);
+
+    env.scope.linkTest.from = env.scope.linkTest.inUse[0];
+    env.digest();
+    env.scope.linkTest.target = "elsewhere";
+    env.digest();
+    equal(env.scope.linkTest.from, null, 'a place typed over is still shown as taken from a collection');
+    equal(env.scope.linkTest.target, "elsewhere", 'a place typed over is not kept');
+    equal(env.scope.linkTest.path, "in/");
+  }],
+
+  ['a test of a new link offers no collections to take a place from', function () {
+    const env = linkDialog("s3");
+    env.scope.options.link_name = "store";
+    env.digest();
+    openLinkTest(env);
+    equal(env.render().querySelector('#link_test_in_use'), null, 'a new link offers places in use');
+  }],
+
   ['an HTTP link test can name a URL, and offers neither a path nor a write test', function () {
     const env = linkDialog("http");
     env.scope.options.link_name = "api";
