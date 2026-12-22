@@ -90,6 +90,23 @@ function testLink(env, answer) {
   return sent;
 }
 
+// Presses a link dialog's Test Connection, which opens the test's own dialog:
+// env.render() shows that one from here on. Returns the requests it sent, each
+// answered by `answer(config)` or, without one, as a test that passed.
+function openLinkTest(env, answer) {
+  const sent = [];
+  env.onHttp(function (config) {
+    if (config.url.indexOf("/_p/cbas/api/v1/link/") === 0) {
+      sent.push(config);
+      return env.$q.resolve({data: (answer && answer(config)) || {status: "success", checks: []}});
+    }
+    return undefined;
+  });
+  env.scope.openLinkTest();
+  env.digest();
+  return sent;
+}
+
 // The edit dialog for an HTTP link that the server describes as `stored`.
 function editHttpLink(stored) {
   const env = makeEnv();
@@ -728,8 +745,14 @@ export default [
     for (const [type] of CLOUD_LINKS) {
       const env = linkDialog(type);
       env.scope.options.link_name = "store";
-      const bare = testLink(env).data;
-      ["testTarget", "testPath", "testWrite"].forEach(function (field) {
+      equal(env.render().querySelector('#link_test_target'), null, type + ' is aimed from the form being filled in');
+      ok(env.render().querySelector('.panel-content #link_test_button'), type + ' has no Test Connection button');
+      equal(env.render().querySelector('.panel-footer #link_test_button'), null,
+            'a fourth button does not fit in the footer of an edit');
+      const opened = openLinkTest(env);
+      equal(opened.length, 1, type + ' is not tested as the dialog opens');
+      const bare = opened[0].data;
+      ["testTarget", "testPath", "testWrite", "testList"].forEach(function (field) {
         ok(!(field in bare), type + ' sent ' + field + ' with no target');
       });
 
@@ -746,6 +769,7 @@ export default [
 
     const kafka = linkDialog("kafka");
     kafka.scope.options.link_name = "stream";
+    openLinkTest(kafka);
     // left over from another type's dialog; a Kafka link has nothing of the kind
     kafka.scope.linkTest.target = "data";
     kafka.digest();
@@ -756,6 +780,8 @@ export default [
   ['a remote link test can name a bucket and collection, and asks about write access without writing', function () {
     const env = linkDialog("couchbase");
     env.scope.options.link_name = "remote";
+    // a user who may not list is answered without targets, and types the names
+    openLinkTest(env);
     env.scope.linkTest.target = "travel";
     env.scope.linkTest.path = "inventory.hotel";
     env.scope.linkTest.write = true;
@@ -769,10 +795,54 @@ export default [
     contains(page.querySelector('label[for=link_test_write]').textContent, "nothing is written");
   }],
 
+  ['a remote link test offers the buckets and collections its user can see', function () {
+    const env = linkDialog("couchbase");
+    env.scope.options.link_name = "remote";
+    env.digest();
+    const sent = openLinkTest(env, function (config) {
+      if (!config.data.testList) {
+        return null;
+      }
+      return {status: "success", checks: [{name: "authenticate", status: "ok", msg: "connected"}],
+              targets: config.data.testTarget ? ["inventory.airline", "inventory.hotel"] : ["orders", "travel"]};
+    });
+    equal(sent.length, 1);
+    equal(sent[0].data.testList, true, 'the buckets are not asked for as the dialog opens');
+    ok(!("testTarget" in sent[0].data));
+    let page = env.render();
+    const buckets = Array.from(page.querySelectorAll('#link_test_target_list option')).map(o => o.textContent);
+    equal(JSON.stringify(buckets), JSON.stringify(["None: test the remote cluster alone", "orders", "travel"]));
+    equal(page.querySelector('#link_test_target'), null, 'a bucket is typed although there are some to choose from');
+    contains(page.querySelector('#link_test_result').textContent, "Authenticate: connected",
+             'listing authenticated, which is the test of the link alone');
+    ok(page.querySelector('#link_test_path'), 'collections are offered before a bucket is chosen');
+
+    env.scope.linkTest.path = "left.over";
+    env.scope.linkTest.target = "travel";
+    env.digest();
+    equal(sent.length, 2, 'choosing a bucket does not ask for its collections');
+    equal(sent[1].data.testList, true);
+    equal(sent[1].data.testTarget, "travel");
+    equal(env.scope.linkTest.path, null, 'a collection of another bucket is kept');
+    page = env.render();
+    const collections = Array.from(page.querySelectorAll('#link_test_path_list option')).map(o => o.textContent);
+    equal(JSON.stringify(collections),
+          JSON.stringify(["The whole bucket", "inventory.airline", "inventory.hotel"]));
+    equal(env.scope.linkTest.result, null, 'the result for no bucket still stands');
+
+    env.scope.linkTest.path = "inventory.hotel";
+    env.digest();
+    const aimed = testLink(env).data;
+    ok(!("testList" in aimed), 'the test itself lists');
+    equal(aimed.testTarget, "travel");
+    equal(aimed.testPath, "inventory.hotel");
+  }],
+
   ['an HTTP link test can name a URL, and offers neither a path nor a write test', function () {
     const env = linkDialog("http");
     env.scope.options.link_name = "api";
     env.scope.options.http_link.endpoint = ENDPOINT;
+    openLinkTest(env);
     env.scope.linkTest.target = "https://catalog.example.com/v1/config";
     // left over from another type's dialog
     env.scope.linkTest.path = "in/";
@@ -792,6 +862,7 @@ export default [
     const env = linkDialog("s3");
     env.scope.options.link_name = "store";
     env.digest();
+    openLinkTest(env);
     testLink(env, {status: "failure", checks: [
       {name: "authenticate", status: "ok", msg: "connected"},
       {name: "read", status: "failed", code: 24086, msg: "NoSuchBucket"}]});
